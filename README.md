@@ -2,11 +2,11 @@
 
 Elysium Chat 是 Elysium OS 的原生聊天应用。它在路由器上处理会话、回复规则、记忆和媒体，并为已授权的账号提供内容阅读与记录功能。
 
-This repository contains the 29 Python modules that Elysium OS r1276 can update independently, together with offline tests. The OS provides the service processes, authentication and management interface.
+这里提供 r1276 可独立更新的 29 个 Python 模块及离线测试。后台服务、登录认证和管理界面由 Elysium OS 提供。
 
 ## 从哪里开始
 
-应用模块使用设备上的[原始相对路径](platform/openwrt/package/elysiumd/files)。首批源码对应 **r1276** 的应用更新范围。
+应用模块使用设备上的[原始相对路径](platform/openwrt/package/elysiumd/files)。
 
 | 功能 | 入口 |
 | --- | --- |
