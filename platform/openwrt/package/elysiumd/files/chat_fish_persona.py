@@ -1,4 +1,5 @@
 """Originating voice for the fish on Bilibili."""
+
 import json
 import re
 

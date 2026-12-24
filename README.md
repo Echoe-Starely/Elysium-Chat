@@ -1,12 +1,10 @@
 # Elysium Chat
 
-Elysium Chat 是 Elysium OS 的原生聊天应用。它在路由器上处理会话、回复规则、记忆和媒体，并为已授权的哔哩哔哩账号提供视频阅读和日记功能。
+Elysium OS 原生聊天应用。支持 QQ 会话、自动回复、记忆和媒体处理，也能阅读哔哩哔哩视频并记录日记。
 
-本仓库提供 24 个可独立更新的 Python 业务模块及离线测试。配套的管理界面、登录服务和运行环境由设备提供。
+## 功能模块
 
-## 从哪里开始
-
-应用模块使用设备上的[原始相对路径](platform/openwrt/package/elysiumd/files)。
+[24 个 Python 模块](platform/openwrt/package/elysiumd/files)沿用设备上的目录结构。
 
 | 功能 | 入口 |
 | --- | --- |

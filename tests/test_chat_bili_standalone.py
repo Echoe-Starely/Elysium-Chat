@@ -1,4 +1,5 @@
 """Offline checks for standalone Bilibili jobs and old reading checkpoints."""
+
 from datetime import datetime
 from pathlib import Path
 import sys
