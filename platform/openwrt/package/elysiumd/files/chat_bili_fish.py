@@ -7,7 +7,7 @@ import re
 import sys
 import time
 
-from chat_bili_fish_model import FishError, ProviderFailure, ReplyError, RecallModelCalls, complete, model_endpoint
+from chat_bili_fish_model import FishError, ReplyError, complete, model_endpoint
 from chat_bili_fish_model import ContextLimit, MODEL_TIMEOUT, retry_smaller
 from chat_bili_feedback import ReadingFeedback
 import chat_bili_fish_actions as actions
@@ -18,10 +18,8 @@ from chat_fish_persona import DEFAULT_FISH_PROFILE, FISH_PERSONA, profile_value,
 
 DEFAULTS = {"interests": [], "exclude": [], "thoughts": True}
 FRAME_READER_VERSION = 2
-RECALL_STAGES = ("discovery", "select", "read", "summarize", "image", "reflection", "audit", "draft", "diary", "unknown")
-RECALL_REPLY_REASONS = {"invalid_response", "output_limit", "unfinished_or_refused", "missing_fields", "reference_count",
-                        "reference_shape", "reference_id", "reference_time", "reference_description", "reflection_shape",
-                        "reflection_text", "audit_shape", "audit_ungrounded"}
+
+# Older service hosts import this tuple during startup.
 PROVIDER_PHASES = ("http", "connect", "send", "receive")
 BEIJING = timezone(timedelta(hours=8))
 JOB_ERRORS = {"bili_storage", "bili_uid_mismatch", "bili_login_pending", "bili_read_busy",
@@ -449,6 +447,15 @@ class FishStore:
             saved["actions"] = actions.action_settings(saved.get("actions", actions.DEFAULT_ACTIONS))
         except ValueError:
             raise FishError("bili_storage") from None
+        # Read the old on-disk format without opening any other account. Keep the
+        # daily charge and slot watermark, even for an interrupted legacy job.
+        for key in ("lastPlatform", "xImported", "xDebit"):
+            saved["timing"].pop(key, None)
+        resume = saved.get("resume")
+        if resume and (resume["recall"] or resume["phase"] == "memory"
+                       or resume["memory"] is not None or "reflection" in resume):
+            saved.pop("resume")
+            job.update(status="interrupted", stage="idle", error="bili_fish_interrupted")
         return saved
 
     def record(self, state, record):
@@ -482,6 +489,7 @@ class FishStore:
 class BiliFish:
     def __init__(self, store, account, discover, read, verify, *, frames=None, model_call=complete, now=time.time,
                  x_database=None, publish=None):
+        # Hosts through r1284 supply an extra database argument. Never open it.
         self.store, self.account, self.discover, self.read, self.verify = store, account, discover, read, verify
         self.model_call, self.now = model_call, now
         self.frames = frames
@@ -492,12 +500,6 @@ class BiliFish:
         self.model_retry = None
         self._empty_page = None
         self.diary_backlog = {}
-        self.following_ready = None
-        self.following_activity = None
-        self.following_operations = set()
-        self.x_browser = None
-        self.x_database = x_database
-        self.verifying_recall = False
 
     def active_stage(self, uid):
         if self.active is None:
@@ -511,28 +513,6 @@ class BiliFish:
     def _account(self, uid):
         if self.account() != uid:
             raise FishError("bili_uid_mismatch")
-
-    def reading_state(self, uid):
-        state = self.store.state(uid)
-        now = int(self.now())
-        if uid == "x" or self.store.get("x", "state") is None:
-            return state
-        # If X was configured first, carry that day's consumption into the shared
-        # ledger before either platform can start another round.
-        earlier = self.store.state("x")["timing"]
-        day = day_at(now)
-        timing = state["timing"]
-        imported = timing.get("xImported", 0) if timing["date"] == day else 0
-        if earlier["date"] == day and earlier["used"] > imported and timing["date"] <= day:
-            quota = _quota(state, now)
-            timing.update(date=day, used=min(12, quota["used"] + earlier["used"] - imported),
-                          xImported=earlier["used"])
-            if earlier["lastAt"] > timing["lastAt"]:
-                timing.update(lastAt=earlier["lastAt"], lastPlatform="x")
-            self.store.put(uid, "state", state)
-            if self.active and self.active[0] == uid:
-                self.active[2]["timing"] = timing
-        return state
 
     async def _verify_account(self, uid):
         if not await self.verify(uid):
@@ -564,7 +544,7 @@ class BiliFish:
             return False
         if uid is None:
             return False
-        state = self.reading_state(uid)
+        state = self.store.state(uid)
         if "resume" in state and day_at(state["resume"]["started"]) == day:
             return True
         if day != day_at(now):
@@ -577,9 +557,6 @@ class BiliFish:
         if diary_status(day, now, pending=False, close_time=close_time) == "collecting":
             return "collecting"
         pending = self.diary_has_pending_work(day, now)
-        if not pending and self.x_database:
-            from chat_x_fish_schedule import diary_has_pending_work
-            pending = diary_has_pending_work(self.x_database, self, day, now)
         return diary_status(day, now, pending=pending, close_time=close_time)
 
     def _due_diary(self, state, now):
@@ -656,10 +633,6 @@ class BiliFish:
             else:
                 raise ValueError("invalid fish persona request")
             return {"status": "persona", "profile": profile}
-        if self.verifying_recall and op in ("due", "tick", "run", "diaryrun", "draft"):
-            if op in ("due", "tick"):
-                return {"status": "idle"}
-            raise FishError("bili_read_busy")
         required = {"state": {"op"}, "due": {"op"}, "settings": {"op", "uid", "settings"},
                     "schedule": {"op", "uid", "schedule"}, "feedback": {"op", "uid", "bvid", "value"},
                     "actions": {"op", "uid", "actions"}, "draft": {"op", "uid", "bvid", "requestId", "model"},
@@ -669,10 +642,6 @@ class BiliFish:
             required["run"].add("bvid")
             if not isinstance(data["bvid"], str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", data["bvid"]):
                 raise ValueError("invalid video")
-        if op == "run" and "recallQuestion" in data:
-            if data["recallQuestion"] is not True or "bvid" in data:
-                raise ValueError("invalid question recall")
-            required["run"].add("recallQuestion")
         if op in ("diary", "diaryrun") and "date" in data:
             required[op].add("date")
             if not isinstance(data["date"], str):
@@ -703,7 +672,7 @@ class BiliFish:
             return {"status": "idle"}
         if "uid" in data:
             self._account(data["uid"])
-        state = self.reading_state(uid)
+        state = self.store.state(uid)
         job = state["job"]
         if job["status"] == "running" and not (self.active and self.active[0] == uid):
             job.update(status="interrupted", stage="idle", error="bili_fish_interrupted")
@@ -718,9 +687,7 @@ class BiliFish:
             else:
                 if op not in ("due", "tick", "run") or (op == "run" and data["requestId"] != resume["request"]):
                     raise FishError("bili_fish_busy")
-                from chat_x_fish_schedule import has_active_reading
-                if (now < max(resume["started"],resume["retryAt"]) or (op == "tick" and data["requestId"] != resume["request"])
-                        or has_active_reading(self.x_database, self, now)):
+                if now < max(resume["started"], resume["retryAt"]) or (op == "tick" and data["requestId"] != resume["request"]):
                     return {"status":"idle"} if op in ("due", "tick") else self._public(state, now)
                 if op == "due":
                     return {"status":"due", "uid":uid, "requestId":resume["request"]}
@@ -742,14 +709,6 @@ class BiliFish:
             if self.active is not None:
                 return {"status": "idle"}
             due, _, _ = _plan(state, now, self.model_retry)
-            if due:
-                from chat_x_fish_schedule import has_active_reading
-                if has_active_reading(self.x_database, self, now):
-                    return {"status": "idle"}
-            # Browser priority applies only to reading rounds that compete for the same slot.
-            if (due and self.following_ready and self.following_ready[0] == uid and now < self.following_ready[1]
-                    and state["timing"].get("lastPlatform", "b") == "b"):
-                return {"status": "idle"}
             if not due:
                 diary_day, diary_request = self._due_diary(state, now)
                 if diary_request:
@@ -781,10 +740,6 @@ class BiliFish:
                                and now - resume["started"] <= MAX_RESUME_AGE)
                     report["retryAt"] = resume["retryAt"] if pending else 0
                     result["job"] = {**result["job"], "reading": report}
-            if job["status"] == "error":
-                diagnostic = self._recall_diagnostic(uid, job)
-                if diagnostic:
-                    result["job"] = {**result["job"], "diagnostic": diagnostic}
             return result
         if op in ("diary", "diaryrun"):
             day = requested_day(data.get("date"), now)
@@ -793,14 +748,6 @@ class BiliFish:
             if op == "diary":
                 diary = self.diary.view(state, day, status)
                 diary["impressions"] = self._impressions(state, day, diary)
-                if status == "ready" and self.x_database and diary["privateEnabled"] and diary["sources"]:
-                    keys = {bvid: row["recallKey"] for bvid, row in self.diary._materials(uid, day).items()
-                            if "recallKey" in row}
-                    if keys:
-                        from chat_x_fish_schedule import recalled_videos
-                        recalled = recalled_videos(self.x_database, uid, day, keys, self)
-                        if recalled:
-                            diary["recalled"] = recalled
                 return diary
             if status != "ready":
                 return self._public(state, now)
@@ -848,9 +795,6 @@ class BiliFish:
             if self.active and (self.active[0] != uid or settings["thoughts"] == state["settings"]["thoughts"]
                                 or any(settings[k] != state["settings"][k] for k in ("interests", "exclude"))):
                 raise FishError("bili_fish_busy")
-            if not settings["thoughts"] and self.x_database:
-                from chat_x_fish_schedule import revoke_private_writing
-                revoke_private_writing(self.x_database)
             if resume and not self.active and settings != state["settings"]:
                 state.pop("resume")
                 job.update(status="interrupted",stage="idle",error="bili_fish_interrupted")
@@ -861,7 +805,7 @@ class BiliFish:
             self.store.put("shared", "reading-owner", uid)
             return self._public(state, now)
         if self.active is not None:
-            if op == "run" and "bvid" not in data and "recallQuestion" not in data and self.active[0] == uid:
+            if op == "run" and "bvid" not in data and self.active[0] == uid:
                 self.store.put(uid, "request-" + request_id, True)
                 return self._public(state, now)
             raise FishError("bili_fish_busy")
@@ -887,10 +831,6 @@ class BiliFish:
             self.store.put(uid, "state", state)
             self.active = (uid, asyncio.create_task(self._run(state, data["model"], preview=row)), state)
             return self._public(state, now)
-        if op == "run":
-            from chat_x_fish_schedule import has_active_reading
-            if has_active_reading(self.x_database, self, now):
-                raise FishError("bili_fish_busy")
         requested = data.get("bvid")
         if requested and not self.store.eligible(state, {"bvid": requested}, now):
             if not any(row["bvid"] == requested for row in state["records"]):
@@ -914,22 +854,19 @@ class BiliFish:
         if job["requestId"]:
             # The current receipt lives in state; save it before replacing it with a new ID.
             self.store.put(uid, "request-" + job["requestId"], True)
-        if quota["date"] != state["timing"]["date"]:
-            state["timing"].pop("xImported", None)
         state["timing"].update(date=quota["date"], used=quota["used"] + 1, missingModel="")
         if op == "tick":
             state["timing"]["lastAt"] = now
-            state["timing"]["lastPlatform"] = "b"
         state["job"] = _job("running", request_id, "read" if requested else "discovery",
                             trigger="scheduled" if op == "tick" else "manual")
+        # Keep the checkpoint shape readable by older releases on rollback.
         state["resume"] = {"request":request_id, "started":now, "requested":requested,
-                           "recall":data.get("recallQuestion", False), "resumes":0, "retryAt":0,
-                           "phase":"init", "memory":None, "offered":None, "queue":None, "tried":[], "current":None, "observed":None}
+                           "recall":False, "resumes":0, "retryAt":0,
+                           "phase":"ordinary", "memory":None, "offered":None, "queue":None, "tried":[], "current":None, "observed":None}
         # Exact receipt, budget and slot watermark are in the same atomic state replacement.
         self.store.put(uid, "state", state)
         self.reading_started_at = now
-        self.active = (uid, asyncio.create_task(self._run(state, data["model"], requested,
-                                                          recall_question=data.get("recallQuestion", False))), state)
+        self.active = (uid, asyncio.create_task(self._run(state, data["model"])), state)
         return {"status": "started"} if op == "tick" else self._public(state, now)
 
     def _impressions(self, state, day, diary):
@@ -957,28 +894,6 @@ class BiliFish:
                         for row in state["records"]],
             "quota": _quota(state, now), "nextAt": next_at, "scheduleError": error,
             "feedback": self.store.feedback.visible(state["uid"], state["records"])}
-
-    def _recall_diagnostic(self, uid, job):
-        try:
-            receipt = self.store.get(uid, "last-recall-failure")
-        except FishError:
-            return None
-        if (not isinstance(receipt, dict) or receipt.get("uid") != uid
-                or receipt.get("requestId") != job["requestId"] or receipt.get("error") != job["error"]
-                or receipt.get("stage") not in RECALL_STAGES):
-            return None
-        phase = receipt.get("providerPhase", "unknown")
-        if phase not in (*PROVIDER_PHASES, "unknown"):
-            return None
-        result = {"stage": receipt["stage"], "phase": phase}
-        status = receipt.get("providerStatus")
-        if phase == "http" and type(status) is int and 100 <= status < 600:
-            result["httpStatus"] = status
-        reason = receipt.get("replyReason")
-        if (receipt["error"] == "model_response" and result["stage"] in ("image", "reflection", "audit")
-                and isinstance(reason, str) and reason in RECALL_REPLY_REASONS):
-            result["reason"] = reason
-        return result
 
     def _progress(self, state, stage):
         self._account(state["uid"])
@@ -1020,21 +935,13 @@ class BiliFish:
             pool[1:] = sorted(pool[1:],key=lambda term: term.casefold() not in focus)
         return pool[:2], page, {"uid":state["uid"],"request":request,"scope":scope,"cursor":cursor}
 
-    async def _choose(self, state, model, profile, memory=None, *, skip=()):
+    async def _choose(self, state, model, profile, *, skip=()):
         uid, prefs = state["uid"], state["settings"]
         terms = prefs["interests"]
-        if memory:
-            from chat_x_fish_schedule import question_available
-            if not prefs["thoughts"] or not question_available(self.x_database, memory, self):
-                return []
-        if memory and memory["topic"] and terms:
-            terms = list(dict.fromkeys([memory["topic"], terms[int(state["job"]["requestId"][-8:],16) % len(terms)]]))
         checkpoint = state["resume"]
-        plan, page = None, 1
-        if not memory:
-            questions = (self.diary.prior_questions(state,day_at(self.now())," ".join(terms))
-                         if prefs["thoughts"] and len(terms)>2 else [])
-            terms, page, plan = self._search_plan(state, terms, questions)
+        questions = (self.diary.prior_questions(state,day_at(self.now())," ".join(terms))
+                     if prefs["thoughts"] and len(terms)>2 else [])
+        terms, page, plan = self._search_plan(state, terms, questions)
         # One extra page at most, within the existing request and ledger entry.
         # The initial pass and any reduced retry share a two-call selection budget.
         exclude = [term.casefold() for term in prefs["exclude"]]
@@ -1061,18 +968,16 @@ class BiliFish:
             picks = []
             # Always rediscover, filter and charge a new round. Only the model's
             # empty first-page decision can carry over to another ordinary search.
-            first_page = (not attempt and page == 1 and not memory and bool(terms) and len(offered) >= 5
+            first_page = (not attempt and page == 1 and bool(terms) and len(offered) >= 5
                           and not skip and not checkpoint.get("resumes") and not checkpoint.get("requested")
-                          and not checkpoint.get("recall") and prefs == original_settings)
+                          and prefs == original_settings)
             if not attempt and (not first_page or not items):
                 self._empty_page = None
             if items:
-                picks = await self._pick(state, model, profile, memory, items, examples,
+                picks = await self._pick(state, model, profile, items, examples,
                                          allow_reduce=not attempt, first_plan=plan if first_page else None)
                 if picks is None or (attempt and (prefs!=original_settings or self.store.reading_owner()!=uid)):
                     return []
-            if plan is None:
-                return picks
             counts = dict(offered=len(offered), excluded=len(offered)-len(allowed),
                           seen=len(allowed)-len(fresh), feedback=len(fresh)-len(items),
                           eligible=len(items), picked=len(picks), page=page)
@@ -1081,7 +986,7 @@ class BiliFish:
             # A keyword supplies up to five cards. Don't chase short feeds,
             # fixed videos, third pages, a resumed job or an unpaged feed.
             if (picks or attempt or not terms or page>=3 or len(offered)<5
-                    or checkpoint.get("resumes") or checkpoint.get("requested") or checkpoint.get("recall")
+                    or checkpoint.get("resumes") or checkpoint.get("requested")
                     or prefs!=original_settings or self.store.reading_owner()!=uid):
                 return picks
             await self._verify_account(uid)
@@ -1096,7 +1001,7 @@ class BiliFish:
             checkpoint.update(offered=None, queue=[])
             self._progress(state, "discovery")
 
-    async def _pick(self, state, model, profile, memory, items, examples, *, allow_reduce, first_plan=None):
+    async def _pick(self, state, model, profile, items, examples, *, allow_reduce, first_plan=None):
         uid, prefs = state["uid"], state["settings"]
         self._progress(state, "select")
         candidates = [{"id": i, "title": item["title"], "author": item["author"]} for i, item in enumerate(items)]
@@ -1105,7 +1010,7 @@ class BiliFish:
             material["feedback"] = examples
         instruction = SELECTION
         earlier = []
-        if not memory and self.diary.can_recall(state):
+        if self.diary.can_recall(state):
             focus = " ".join(c["title"] for c in candidates)
             views = []
             earlier = self.diary.prior_questions(state, day_at(self.now()),focus,views=views,through=int(self.now()))
@@ -1142,22 +1047,9 @@ class BiliFish:
                     break
             if thoughts:
                 material["earlierThoughts"] = thoughts
-        if memory:
-            from chat_x_fish_schedule import question_available
-            if not state["settings"]["thoughts"] or not question_available(self.x_database, memory, self):
-                return None
-            material["earlierQuestion"] = memory["question"]
-            material["earlierTopic"] = memory["topic"]
-            if "previousBVisit" in memory:
-                material["previousBVisit"] = memory["previousBVisit"]
-            instruction += (" 这次是带着过去在 X 日记里记下的疑问去看。只选和疑问有具体关系的候选；"
-                            "相同产品的实拍演示可供进一步观察，但同类无关话题不能入选。"
-                            "previousBVisit 如存在，是上回 B 站的感想；优先能补充新证据的候选。"
-                            "标题只能供挑选，不能当作已解答疑问。")
-        if not memory:
-            links = _selection_links(candidates,prefs["interests"],earlier)
-            if links:
-                material["candidateLinks"] = links
+        links = _selection_links(candidates,prefs["interests"],earlier)
+        if links:
+            material["candidateLinks"] = links
         used_history = any(k in material for k in ("earlierQuestions","earlierThoughts","readingGrowth"))
         prompt = with_fish_profile(instruction, profile)
         if first_plan is not None:
@@ -1180,7 +1072,7 @@ class BiliFish:
         try:
             answer = await self.model_call(model, prompt, material)
         except ContextLimit:
-            if memory or not allow_reduce:
+            if not allow_reduce:
                 raise
             await self._verify_account(uid)
             if used_history and not self.diary.can_recall(state):
@@ -1204,15 +1096,15 @@ class BiliFish:
             self._empty_page = digest, self.now(), time.monotonic()
         return None if reduced and not picks else picks
 
-    async def _from_frames(self, state, model, record, profile, calls=None):
+    async def _from_frames(self, state, model, record, profile):
         try:
-            await self._read_frames(state, model, record, profile, calls)
+            await self._read_frames(state, model, record, profile)
         except FishError as error:
             if state["job"]["stage"] == "read":
                 error.reading_step = "frames"
             raise
 
-    async def _read_frames(self, state, model, record, profile, calls):
+    async def _read_frames(self, state, model, record, profile):
         uid = state["uid"]
         source = await self._source(uid, "frames", self.frames, record["bvid"], record["page"], record["cid"])
         if any(source.get(field) != record[field] for field in ("bvid", "page", "cid")):
@@ -1230,9 +1122,6 @@ class BiliFish:
                 raise FishError("bili_material_unavailable")
             positions.append({"id": len(positions), "at": frame["at"]})
             images.append(frame["jpeg"])
-        if calls is not None:
-            calls.frame_evidence = [{"at": pos["at"], "sha256": hashlib.sha256(image).hexdigest()}
-                                    for pos, image in zip(positions, images)]
         self._progress(state, "summarize")
         thoughts = state["settings"]["thoughts"]
         prompt = with_fish_profile(VISUAL_SUMMARY, profile)
@@ -1240,14 +1129,11 @@ class BiliFish:
         for attempt in range(2):
             try:
                 material = {"frames": positions, "thoughts": thoughts}
-                if calls is None:
-                    answer = await self.model_call(model, prompt, material, images)
-                else:
-                    answer = await calls.call("image", self.model_call, model, prompt, material, images)
+                answer = await self.model_call(model, prompt, material, images)
                 record.update(self._visual_record(answer, model, positions, images, thoughts))
                 return
             except ContextLimit:
-                if attempt or calls is not None:
+                if attempt:
                     raise
                 await self._verify_account(uid)
                 if thoughts and not state["settings"]["thoughts"]:
@@ -1261,7 +1147,7 @@ class BiliFish:
                     raise
                 reason = getattr(error, "reason", "invalid_json_or_prose")
                 print(f"Bilibili visual reply attempt {attempt+1}: {reason}", file=sys.stderr, flush=True)
-                if calls is not None or attempt or not getattr(error, "retryable", True):
+                if attempt or not getattr(error, "retryable", True):
                     raise
                 await self._verify_account(uid)
                 prompt += (" 上一次输出未满足格式，请重新看图，按示例给出精简的完整 JSON。"
@@ -1310,14 +1196,14 @@ class BiliFish:
             raise FishError("model_response")
         return summary, thought
 
-    async def _observe_video(self, state, model, bvid, profile, memory, calls):
+    async def _observe_video(self, state, model, bvid, profile):
         uid, prefs = state["uid"], state["settings"]
         self._progress(state, "read")
         checkpoint = state["resume"]
         material = checkpoint.get("material")
         if material is None:
             material = await self._source(uid, "material", self.read, {"op": "material", "bvid": bvid, "page": 1})
-            if not memory and material.get("cues"):
+            if material.get("cues"):
                 sample = {k:material.get(k) for k in ("bvid","page","cid","url","title","cues")}
                 if _valid_material(sample,bvid) and len(json.dumps(sample,ensure_ascii=False).encode())<=48*1024:
                     checkpoint["material"] = sample
@@ -1332,14 +1218,7 @@ class BiliFish:
         started_at = int(self.now()) if self.reading_started_at is None else self.reading_started_at
         record.update(status="no_evidence", summary="", thought="", evidence=[], createdAt=started_at)
         cues = material["cues"]
-        if memory:
-            if not state["settings"]["thoughts"] or self.frames is None:
-                return None
-            # Observe first without the old question in the vision prompt: it cannot supply facts about this video.
-            await self._from_frames(state, model, record, profile, calls)
-            if record["status"] != "visual_summary":
-                return None
-        elif cues:
+        if cues:
             self._progress(state, "summarize")
             samples = [{"id": i, "at": cue["at"], "end": cue["end"], "text": cue["text"]}
                        for i, cue in enumerate(cues)]
@@ -1389,7 +1268,7 @@ class BiliFish:
         await publishing.after_reading(self, state, model, record, profile)
         await self._draft(state, model, record, profile)
 
-    async def _one(self, state, model, video, profile, memory=None, calls=None):
+    async def _one(self, state, model, video, profile):
         uid, checkpoint, bvid = state["uid"], state["resume"], video["bvid"]
         if checkpoint["current"] != bvid:
             state["job"]["attempted"] += 1
@@ -1398,7 +1277,7 @@ class BiliFish:
         previous = next((row for row in state["records"] if row["bvid"] == bvid
                          and row["createdAt"] == checkpoint["started"]), None)
         observed = checkpoint["observed"]
-        if (previous is not None and observed is not None and (not memory or previous.get("recallKey"))
+        if (previous is not None and observed is not None
                 and all(previous.get(k) == v for k, v in observed.items())):
             await self._verify_account(uid)
             if previous["status"] == "no_evidence":
@@ -1407,9 +1286,7 @@ class BiliFish:
             return True
         record = checkpoint["observed"]
         if record is None:
-            record = await self._observe_video(state, model, bvid, profile, memory, calls)
-            if record is None:
-                return False
+            record = await self._observe_video(state, model, bvid, profile)
             if not _valid_record(record):
                 raise FishError("bili_material_unavailable")
             self._account(uid)
@@ -1419,25 +1296,6 @@ class BiliFish:
         elif not state["settings"]["thoughts"]:
             record = {**record, "thought":""}
         await self._verify_account(uid)
-        if memory:
-            from chat_x_fish_schedule import question_available, revisit_reflection, remember_video
-            def permitted():
-                self._account(uid)
-                return state["settings"]["thoughts"] and question_available(self.x_database, memory, self)
-            reflection = checkpoint.get("reflection")
-            if reflection is None:
-                reflection = await revisit_reflection(model, self.model_call, memory, record, calls,
-                                                      profile=profile, permitted=permitted)
-            await self._verify_account(uid)
-            if not reflection or not permitted():
-                return False
-            if "reflection" not in checkpoint:
-                checkpoint["reflection"] = reflection
-                self.store.put(uid, "state", state)
-            key = remember_video(self.x_database, uid, record, memory, reflection, self)
-            if not key:
-                return False
-            record["recallKey"] = key
         self.store.record(state, record)
         if record["status"] != "no_evidence":
             await self._finish_reading(state, model, record, profile)
@@ -1505,9 +1363,8 @@ class BiliFish:
                 raise failure
             receipt["initial"] = receipt["reason"]
 
-    async def _run(self, state, model, requested=None, preview=None, diary_day=None, recall_question=False):
+    async def _run(self, state, model, *, preview=None, diary_day=None):
         job = state["job"]
-        memory, calls, selected = None, None, None
         reading = state.get("resume")
         report = _reading_report(self.store, state["uid"], job) if reading and reading["resumes"] else None
         failures = report["failures"] if report else []
@@ -1526,90 +1383,46 @@ class BiliFish:
                 await self._draft(state, model, preview, profile, review_comment=True)
                 job.update(status="done", stage="idle")
                 return
-            scheduled = job["trigger"] == "scheduled" and self.frames is not None
+            scheduled = job["trigger"] == "scheduled"
             checkpoint = state["resume"]
-            requested, recall_question = checkpoint["requested"], checkpoint["recall"]
+            requested = checkpoint["requested"]
             if checkpoint["resumes"]:
                 await self._verify_account(state["uid"])
                 if scheduled and not state["schedule"]["enabled"]:
                     raise FishError("bili_fish_interrupted")
-            memory = checkpoint["memory"]
-            if (checkpoint["phase"] == "init" and (recall_question or scheduled) and self.x_database
-                    and state["settings"]["thoughts"] and state["settings"]["interests"]):
-                from chat_x_fish_schedule import recall_question_for_reading
-                try:
-                    memory = await recall_question_for_reading(
-                        self.x_database, state["settings"], model, self.model_call, int(self.now()),
-                        scheduled_uid=state["uid"] if scheduled else None,
-                        confirm_account=lambda: self._account(state["uid"]), day_sources=self.diary._materials, fish=self)
-                except FishError as error:
-                    if not scheduled or error.code != "x_storage":
-                        raise
-            if checkpoint["phase"] == "init":
-                checkpoint.update(phase="memory" if memory else "ordinary", memory=memory)
+            if checkpoint["queue"] is None:
+                items = [{"bvid": requested}] if requested else await self._choose(state, model, profile, skip=checkpoint["tried"])
+                remaining = 3 - job["attempted"]
+                checkpoint["queue"] = [item["bvid"] for item in items[:remaining]]
+                checkpoint["offered"] = None
                 self.store.put(state["uid"], "state", state)
-            if memory:
-                from chat_x_fish_schedule import question_available
-                if not state["settings"]["thoughts"] or not question_available(self.x_database, memory, self):
-                    job.update(status="no_match", stage="idle")
-                    return
-                async def confirm_retry():
-                    from chat_x_fish_schedule import confirm_question
-                    await self._verify_account(state["uid"])
-                    if (not self.active or self.active[2] is not state or self.active[1] is not asyncio.current_task()
-                            or not state["settings"]["thoughts"]):
-                        raise FishError("bili_fish_interrupted")
-                    confirm_question(self.x_database, memory, self)
-                calls = RecallModelCalls(confirm_retry)
-            if recall_question and memory is None:
+            items = list(checkpoint["queue"])
+            if not items:
                 await self._verify_account(state["uid"])
-                job.update(status="no_match", stage="idle")
-                return
-            # A scheduled read tries one related clip first and retains capacity for its ordinary interests.
-            for memory in ((memory, None) if scheduled and memory else (memory,)):
-                if memory is None:
-                    calls, selected = None, None
-                if checkpoint["queue"] is None:
-                    items = [{"bvid": requested}] if requested else await self._choose(state, model, profile, memory, skip=checkpoint["tried"])
-                    remaining = 1 if scheduled and memory else 3 - job["attempted"]
-                    checkpoint["queue"] = [item["bvid"] for item in items[:remaining]]
-                    checkpoint["offered"] = None
-                    self.store.put(state["uid"], "state", state)
-                items = list(checkpoint["queue"])
-                if not items:
-                    await self._verify_account(state["uid"])
-                missing = False
-                for bvid in items:
-                    video = {"bvid":bvid}
-                    if memory:
-                        selected = video["bvid"]
-                        calls.frame_evidence = []
-                    try:
-                        if await self._one(state, model, video, profile, memory, calls):
-                            job.update(status="done", stage="idle")
-                            return
-                    except FishError as error:
-                        if error.code != "bili_material_unavailable" or checkpoint["observed"] is not None:
-                            raise
-                        if len(checkpoint["queue"]) == 1 and not (scheduled and memory):
-                            # Leave the last candidate in place until the retry
-                            # decision. Reopening it must not count another video.
-                            raise
-                        note(error)
-                        missing = True
-                    checkpoint["tried"].append(bvid)
-                    checkpoint["queue"].pop(0)
-                    checkpoint.update(current=None, observed=None)
-                    checkpoint.pop("material", None)
-                    checkpoint.pop("reflection", None)
-                    self.store.put(state["uid"], "state", state)
-                if scheduled and memory:
-                    checkpoint.update(phase="ordinary", memory=None, queue=None)
-                    self.store.put(state["uid"], "state", state)
-                    continue
-                if missing:
-                    raise FishError("bili_material_unavailable")
-                job.update(status="done" if items and memory is None else "no_match", stage="idle")
+            missing = False
+            for bvid in items:
+                video = {"bvid":bvid}
+                try:
+                    if await self._one(state, model, video, profile):
+                        job.update(status="done", stage="idle")
+                        return
+                except FishError as error:
+                    if error.code != "bili_material_unavailable" or checkpoint["observed"] is not None:
+                        raise
+                    if len(checkpoint["queue"]) == 1:
+                        # Leave the last candidate in place until the retry
+                        # decision. Reopening it must not count another video.
+                        raise
+                    note(error)
+                    missing = True
+                checkpoint["tried"].append(bvid)
+                checkpoint["queue"].pop(0)
+                checkpoint.update(current=None, observed=None)
+                checkpoint.pop("material", None)
+                self.store.put(state["uid"], "state", state)
+            if missing:
+                raise FishError("bili_material_unavailable")
+            job.update(status="done" if items else "no_match", stage="idle")
         except FishError as error:
             code = error.code if error.code in JOB_ERRORS else "bili_material_unavailable"
             if reading:
@@ -1619,35 +1432,6 @@ class BiliFish:
                 # the reading receipt, without resuming the video or publication.
                 job.update(status="done", stage="idle", error="")
                 return
-            if recall_question or memory is not None:
-                # Private diagnostic, never read by a command, timeline, or model. A late receipt cannot execute work.
-                stage = getattr(error, "recall_stage", job["stage"])
-                receipt = {"requestId":job["requestId"], "uid":state["uid"], "error":code,
-                           "stage":stage if stage in RECALL_STAGES else "unknown",
-                           "frames":calls.frame_evidence if calls else []}
-                if code == "model_response" and calls and job["stage"] == "summarize" and calls.stage:
-                    # The response can fail local validation after the transport has returned.
-                    receipt["stage"] = calls.stage
-                    reason = getattr(error, "reason", "invalid_response")
-                    receipt["replyReason"] = reason if reason in RECALL_REPLY_REASONS else "invalid_response"
-                    print(f"Bilibili recall {calls.stage}: {receipt['replyReason']}", file=sys.stderr, flush=True)
-                if (memory and re.fullmatch(r"[1-9][0-9]{0,18}", memory["postId"])
-                        and re.fullmatch(r"[A-Za-z0-9_]{1,15}", memory["author"])
-                        and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", memory["day"])):
-                    receipt["previousX"] = {key: memory[key] for key in ("postId","author","day")}
-                if isinstance(selected, str) and re.fullmatch(r"BV[A-Za-z0-9]{10}", selected):
-                    receipt["selectedB"] = {"bvid": selected, "url": f"https://www.bilibili.com/video/{selected}/?p=1"}
-                if isinstance(error, ProviderFailure):
-                    if getattr(error, "recall_attempt", 0) in (1, 2):
-                        receipt["providerAttempt"] = error.recall_attempt
-                    if error.phase in PROVIDER_PHASES:
-                        receipt["providerPhase"] = error.phase
-                    if type(error.status) is int and 100 <= error.status < 600:
-                        receipt["providerStatus"] = error.status
-                try:
-                    self.store.put(state["uid"], "last-recall-failure", receipt)
-                except FishError:
-                    print("Bilibili recall failure receipt unavailable", file=sys.stderr, flush=True)
             retry = state.get("resume")
             if (retry and retry["queue"]!=[] and retry["resumes"] < len(READ_RETRY_SECONDS)
                     and int(self.now())-retry["started"] <= MAX_RESUME_AGE

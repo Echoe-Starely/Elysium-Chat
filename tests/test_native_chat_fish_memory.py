@@ -428,12 +428,12 @@ class FishMemory(unittest.IsolatedAsyncioTestCase):
             return dict(summary="一片新叶",thought="真好",references=[reference])
         self.fish.read, self.fish.model_call = read, provider
         reference = 4
-        value = await self.fish._observe_video(self.state,{"apiKey":""},bvid,DEFAULT_FISH_PROFILE,None,None)
+        value = await self.fish._observe_video(self.state,{"apiKey":""},bvid,DEFAULT_FISH_PROFILE)
         self.assertEqual(value["evidence"][0]["text"],"原文4")
         self.assertEqual([c["id"] for c in self.calls[1]["cues"]],[0,2,4])
         reference = 1
         with self.assertRaises(FishError):
-            await self.fish._observe_video(self.state,{"apiKey":""},bvid,DEFAULT_FISH_PROFILE,None,None)
+            await self.fish._observe_video(self.state,{"apiKey":""},bvid,DEFAULT_FISH_PROFILE)
 
     async def test_selection_and_vision_recheck_account_and_preserve_frame_pairing(self):
         async def provider(config,prompt,material,*images):

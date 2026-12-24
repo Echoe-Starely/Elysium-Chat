@@ -1,8 +1,8 @@
 # Elysium Chat
 
-Elysium Chat 是 Elysium OS 的原生聊天应用。它在路由器上处理会话、回复规则、记忆和媒体，并为已授权的账号提供内容阅读与记录功能。
+Elysium Chat 是 Elysium OS 的原生聊天应用。它在路由器上处理会话、回复规则、记忆和媒体，并为已授权的哔哩哔哩账号提供视频阅读和日记功能。
 
-这里提供 r1276 可独立更新的 29 个 Python 模块及离线测试。后台服务、登录认证和管理界面由 Elysium OS 提供。
+本仓库提供 24 个可独立更新的 Python 业务模块及离线测试。配套的管理界面、登录服务和运行环境由设备提供。
 
 ## 从哪里开始
 
@@ -13,7 +13,6 @@ Elysium Chat 是 Elysium OS 的原生聊天应用。它在路由器上处理会�
 | 会话与回复 | [对话上下文](platform/openwrt/package/elysiumd/files/chat_context.py) · [回复行为](platform/openwrt/package/elysiumd/files/chat_behavior.py) · [账号记忆](platform/openwrt/package/elysiumd/files/chat_owner.py) |
 | 消息与媒体 | [会话记录](platform/openwrt/package/elysiumd/files/chat_archive.py) · [媒体处理](platform/openwrt/package/elysiumd/files/chat_media.py) · [素材库](platform/openwrt/package/elysiumd/files/chat_library.py) |
 | 哔哩哔哩 | [阅读任务](platform/openwrt/package/elysiumd/files/chat_bili_fish.py) · [阅读日记](platform/openwrt/package/elysiumd/files/chat_bili_fish_diary.py) · [模型调用](platform/openwrt/package/elysiumd/files/chat_bili_fish_model.py) |
-| X | [关注动态](platform/openwrt/package/elysiumd/files/chat_x_feed.py) · [任务调度](platform/openwrt/package/elysiumd/files/chat_x_fish_schedule.py) |
 
 ## 离线测试
 
