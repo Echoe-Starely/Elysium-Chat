@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/elysium-chat-on-dark.svg">
+    <img src="assets/elysium-chat-on-light.svg" width="158" alt="">
+  </picture>
+</p>
+
 <h1 align="center">Elysium Chat</h1>
 
 <p align="center"><strong>为 QQ 对话和 B 站日记分别设定 AI 角色</strong></p>

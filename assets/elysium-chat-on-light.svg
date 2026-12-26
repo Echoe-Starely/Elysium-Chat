@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-480 -270 960 540" role="img" aria-labelledby="elysium-chat-pages-light-title">
+  <title id="elysium-chat-pages-light-title">Elysium Chat</title>
+  <defs>
+    <linearGradient id="elysium-chat-pages-light-ribbon" gradientUnits="userSpaceOnUse" x1="-340" y1="-150" x2="340" y2="140" gradientTransform="rotate(4)">
+      <stop offset="0" stop-color="#8460cc"/>
+      <stop offset="0.28" stop-color="#855bd9"/>
+      <stop offset="0.52" stop-color="#d75d9c"/>
+      <stop offset="0.78" stop-color="#9675db"/>
+      <stop offset="1" stop-color="#5d45c1"/>
+    </linearGradient>
+    <radialGradient id="elysium-chat-pages-light-pearl" cx="47%" cy="42%" r="62%">
+      <stop offset="0" stop-color="#fff3ff"/>
+      <stop offset="0.6" stop-color="#bf99fe"/>
+      <stop offset="0.84" stop-color="#7648cb"/>
+      <stop offset="1" stop-color="#693fba" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="elysium-chat-pages-light-glow" x="-70%" y="-70%" width="240%" height="240%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="13.45"/>
+    </filter>
+  </defs>
+  <g transform="translate(0 -7)">
+    <g fill="url(#elysium-chat-pages-light-ribbon)" transform="rotate(-4)">
+      <path d="M-102 -155 C-284 -219 -438 -9 -306 90 C-210 162 -34 92 109 -47 C-20 33 -184 60 -231 -44 C-254 -95 -189 -149 -102 -155Z"/>
+      <path d="M-147 165 C52 120 135 -121 349 -98 Q285 -51 309 25 C137 17 24 196 -147 165Z"/>
+      <path d="M-55 198 C168 187 190 87 359 127 Q310 94 301 58 C184 36 92 165 -55 198Z"/>
+    </g>
+    <path fill="url(#elysium-chat-pages-light-ribbon)" d="M71 -160 c4.88 24.42 11.07 31.45 32.56 37 -21.49 5.55 -27.68 12.58 -32.56 37 -4.88 -24.42 -11.07 -31.45 -32.56 -37 21.49 -5.55 27.68 -12.58 32.56 -37Z"/>
+    <g transform="translate(-52 -65)">
+      <circle r="72.39" fill="#9655fc" filter="url(#elysium-chat-pages-light-glow)" opacity="0.3"/>
+      <circle r="57" fill="#7842c5"/>
+      <circle r="57" fill="url(#elysium-chat-pages-light-pearl)"/>
+    </g>
+  </g>
+</svg>
