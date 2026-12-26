@@ -63,7 +63,9 @@
 
 ## 安装与更新
 
-Elysium OS r1290 已内置 Chat。在「生态 → Elysium Chat」里点击「检查更新」可以单独更新应用。若需本地安装，从 [Releases](https://github.com/Echoe-Starely/Elysium-Chat/releases/latest) 下载 `elysium-chat.elyapp`，再到「生态 → 安装应用」选择文件并确认。
+Elysium OS r1291 内置 Chat 1.0.3。在「生态 → Elysium Chat」里点击「检查更新」可以单独更新应用。若需本地安装，从 [Releases](https://github.com/Echoe-Starely/Elysium-Chat/releases/latest) 下载 `elysium-chat.elyapp`，再到「生态 → 安装应用」选择文件并确认。
+
+Chat 窗口左上角的标志随应用包提供，自动适配浅色和深色主题。r1291 及以上系统也会在「生态」和应用切换栏显示同一标志。
 
 设备通过 `elysium-chat.elyrel` 检查版本，安装前会校验系统兼容性、签名和内容摘要。更新时保留原有账号和数据目录。源码仓库中的 Python 模块依赖系统服务，完整运行环境见下文。
 
@@ -76,6 +78,15 @@ Elysium OS r1290 已内置 Chat。在「生态 → Elysium Chat」里点击「�
 | 会话与回复 | [对话上下文](platform/openwrt/package/elysiumd/files/chat_context.py) · [回复行为](platform/openwrt/package/elysiumd/files/chat_behavior.py) · [账号记忆](platform/openwrt/package/elysiumd/files/chat_owner.py) |
 | 消息与媒体 | [会话记录](platform/openwrt/package/elysiumd/files/chat_archive.py) · [媒体处理](platform/openwrt/package/elysiumd/files/chat_media.py) · [素材库](platform/openwrt/package/elysiumd/files/chat_library.py) |
 | 哔哩哔哩 | [阅读任务](platform/openwrt/package/elysiumd/files/chat_bili_fish.py) · [阅读日记](platform/openwrt/package/elysiumd/files/chat_bili_fish_diary.py) · [模型调用](platform/openwrt/package/elysiumd/files/chat_bili_fish_model.py) |
+
+### 构建界面
+
+将本仓库与 [Elysium OS r1291](https://github.com/Echoe-Starely/Elysium-OS/tree/r1291) 放在同一目录下。在 Elysium OS 根目录执行以下命令，生成带有本仓库[图标资源](assets)的独立界面模块 `apps/console/dist/assets/elysium-chat.js`。
+
+```sh
+npm ci
+node apps/console/build-apps.mjs chat ../Elysium-Chat/assets
+```
 
 ### 离线测试
 
