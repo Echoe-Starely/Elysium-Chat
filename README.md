@@ -1,8 +1,6 @@
 <h1 align="center">Elysium Chat</h1>
 
-<p align="center">
-  <strong>为 QQ 对话和 B 站日记分别设定 AI 角色</strong>
-</p>
+<p align="center"><strong>为 QQ 对话和 B 站日记分别设定 AI 角色</strong></p>
 
 <p align="center">
   <code>Elysium OS</code> &nbsp; <code>QQ</code> &nbsp; <code>哔哩哔哩</code>
