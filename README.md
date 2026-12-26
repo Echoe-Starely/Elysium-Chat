@@ -62,11 +62,6 @@ Elysium OS r1290 已内置 Chat。在「生态 → Elysium Chat」里点击「�
 
 设备通过 `elysium-chat.elyrel` 检查版本，安装前会校验系统兼容性、签名和内容摘要。更新时保留原有账号和数据目录。源码仓库中的 Python 模块依赖系统服务，完整运行环境见下文。
 
-## 参考与致谢
-
-- **QQ 接入**　Elysium OS 的 [QQ 适配器](https://github.com/Echoe-Starely/Elysium-OS/blob/main/platform/openwrt/package/elysiumd/files/qq-native.py) 使用 [NapNeko/NapCatQQ](https://github.com/NapNeko/NapCatQQ) 接入 QQ。Chat 通过 [OneBot 11](https://github.com/botuniverse/onebot-11) 接口接收消息事件、查询联系人和发送回复。
-- **「养鱼」与 B 站日记**　独立角色按作息浏览视频、记录感想和撰写日记的设计参考了 [Alterssss/dsh-bili-whale](https://github.com/Alterssss/dsh-bili-whale)。
-
 ## 源码与测试
 
 [24 个 Python 模块](platform/openwrt/package/elysiumd/files)沿用设备上的目录结构。
@@ -94,3 +89,8 @@ Windows 可以将 `python3` 换为 `python`。测试使用临时目录、模拟�
 - 哔哩哔哩发现和发布模块使用系统提供的 `chat_bili_auth`。
 - 媒体功能会读取系统表情映射 `qq-faces.json`，音视频处理会调用 FFmpeg 和 FFprobe。
 - 素材库依赖运行环境提供的 `cryptography` 或 libsodium。
+
+## 参考与致谢
+
+- **QQ 接入**　Elysium OS 的 [QQ 适配器](https://github.com/Echoe-Starely/Elysium-OS/blob/main/platform/openwrt/package/elysiumd/files/qq-native.py) 使用 [NapNeko/NapCatQQ](https://github.com/NapNeko/NapCatQQ) 接入 QQ。Chat 通过 [OneBot 11](https://github.com/botuniverse/onebot-11) 接口接收消息事件、查询联系人和发送回复。
+- **「养鱼」与 B 站日记**　独立角色按作息浏览视频、记录感想和撰写日记的设计参考了 [Alterssss/dsh-bili-whale](https://github.com/Alterssss/dsh-bili-whale)。
