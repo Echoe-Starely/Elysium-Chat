@@ -63,7 +63,9 @@
 
 ## 安装与更新
 
-Elysium OS r1291 内置 Chat 1.0.3。在「生态 → Elysium Chat」里点击「检查更新」可以单独更新应用。若需本地安装，从 [Releases](https://github.com/Echoe-Starely/Elysium-Chat/releases/latest) 下载 `elysium-chat.elyapp`，再到「生态 → 安装应用」选择文件并确认。
+**Chat 1.0.4 需要 Elysium OS r1295 或更高版本。** r1295 已内置此版本。旧系统请先升级一次，以支持安装完整的 Chat 后台程序。此后，QQ 的消息处理、回复规则、模型调用和哔哩哔哩任务可以随 Chat 更新。
+
+在「生态 → Elysium Chat」里点击「检查更新」可以单独更新应用。若需本地安装，从 [Releases](https://github.com/Echoe-Starely/Elysium-Chat/releases/latest) 下载 `elysium-chat.elyapp`，再到「生态 → 安装应用」选择文件并确认。
 
 Chat 窗口左上角的标志随应用包提供，自动适配浅色和深色主题。r1291 及以上系统也会在「生态」和应用切换栏显示同一标志。
 
@@ -71,7 +73,7 @@ Chat 窗口左上角的标志随应用包提供，自动适配浅色和深色主
 
 ## 源码与测试
 
-[24 个 Python 模块](platform/openwrt/package/elysiumd/files)沿用设备上的目录结构。
+[Chat 后台模块](platform/openwrt/package/elysiumd/files)包含 QQ 事件入口、模型请求和哔哩哔哩后台任务。管理服务和界面分别位于 [api](api) 和 [console](console)。
 
 | 功能 | 入口 |
 | --- | --- |
@@ -81,12 +83,29 @@ Chat 窗口左上角的标志随应用包提供，自动适配浅色和深色主
 
 ### 构建界面
 
-将本仓库与 [Elysium OS r1291](https://github.com/Echoe-Starely/Elysium-OS/tree/r1291) 放在同一目录下。在 Elysium OS 根目录执行以下命令，生成带有本仓库[图标资源](assets)的独立界面模块 `apps/console/dist/assets/elysium-chat.js`。
+在相邻目录检出 [Elysium OS r1294](https://github.com/Echoe-Starely/Elysium-OS/tree/r1294) 作为构建工具和公共组件来源。在应用仓库根目录执行以下命令。
 
-```sh
-npm ci
-node apps/console/build-apps.mjs chat ../Elysium-Chat/assets
-```
+~~~sh
+(cd ../Elysium-OS && npm ci)
+node console/build-app.mjs ../Elysium-OS
+~~~
+
+脚本在临时目录中加载本仓库的界面源码和图标，生成 `.tmp/elysium-chat.js`，不会修改系统源码。
+### 构建应用服务
+
+在 Linux 上准备 Rust、x86-64 musl 工具链和包含 r1294 历史的 Elysium OS 仓库。以下命令从应用仓库根目录执行，只在临时目录里使用固定版本的系统接口和公共库。应用接口的实现取自本仓库的 [api](api) 目录。
+
+~~~sh
+set -eo pipefail
+sdk=$(mktemp -d)
+git -C ../Elysium-OS archive 6838c8afc2dc0889abc7466176d076b8a99c5ebd \
+  Cargo.toml Cargo.lock crates vendor platform/openwrt/profiles \
+  platform/openwrt/package/elysiumd/files packages/contracts | tar -xf - -C "$sdk"
+cp api/* "$sdk/crates/elysiumd/src/"
+(cd "$sdk" && cargo build --locked --release --target x86_64-unknown-linux-musl -p elysiumd --bin chat-api)
+~~~
+
+构建只生成应用二进制文件，不会安装或发布。打包时将 `chat-api`、界面模块和 Python 模块一起签名。Python 模块使用扁平的 USTAR 归档，保留 `worker.py`、`chat_bili_daemon.py` 和 `chat_app_runtime.py` 三个入口。其余模块以 `chat_` 开头，凭据保险库由系统管理。
 
 ### 离线测试
 
@@ -100,9 +119,9 @@ Windows 可以将 `python3` 换为 `python`。测试使用临时目录、模拟�
 
 ### 运行环境
 
-这些模块由 Elysium OS 的后台服务加载。管理网关、登录适配器、凭据存储、浏览器进程和服务启动脚本随系统提供。完整运行需要相应的系统组件。
+Chat 的后台任务在路由器上运行。Elysium OS 提供服务监管、权限隔离、管理网关、凭据保护、原生 QQ 运行环境和浏览器引擎。
 
-- 哔哩哔哩发现和发布模块使用系统提供的 `chat_bili_auth`。
+- 哔哩哔哩发现和发布模块使用应用包内的 `chat_bili_auth`。
 - 媒体功能会读取系统表情映射 `qq-faces.json`，音视频处理会调用 FFmpeg 和 FFprobe。
 - 素材库依赖运行环境提供的 `cryptography` 或 libsodium。
 
