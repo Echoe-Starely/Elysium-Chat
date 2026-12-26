@@ -3,7 +3,7 @@
 <p align="center"><strong>为 QQ 对话和 B 站日记分别设定 AI 角色</strong></p>
 
 <p align="center">
-  <code>Elysium OS</code> &nbsp; <code>QQ</code> &nbsp; <code>哔哩哔哩</code>
+  <code>QQ</code> &nbsp; <code>哔哩哔哩</code> &nbsp; <a href="LICENSE"><code>GPL-3.0-or-later</code></a>
 </p>
 
 <p align="center">
@@ -87,6 +87,12 @@ Windows 可以将 `python3` 换为 `python`。测试使用临时目录、模拟�
 - 哔哩哔哩发现和发布模块使用系统提供的 `chat_bili_auth`。
 - 媒体功能会读取系统表情映射 `qq-faces.json`，音视频处理会调用 FFmpeg 和 FFprobe。
 - 素材库依赖运行环境提供的 `cryptography` 或 libsodium。
+
+## 许可证
+
+Elysium Chat 的自有代码采用 [GPL-3.0-or-later](LICENSE)。你可以选择按照自由软件基金会发布的《GNU 通用公共许可证》第 3 版或任何后续版本使用、修改和再分发这些代码。
+
+第三方组件遵循各自的许可证。
 
 ## 参考与致谢
 
