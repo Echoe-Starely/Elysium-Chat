@@ -224,7 +224,7 @@ const lastActivity = computed(() => {
             :view="active === 'fish-settings' ? 'settings' : 'diary'" :focus-bvid="fishFocus" @account="active = 'account'" @models="active = 'models'" />
         </template>
         <template v-else-if="active === 'persona' && personaSection === 'fish'"><!-- The independent editor above retains unsaved changes when switching personas. --></template>
-        <ChatAccountOverview v-else-if="active === 'overview'" :visible="props.visible" :csrf-token="props.csrfToken" :companion="companion"
+        <ChatAccountOverview v-else-if="active === 'overview'" :visible="props.visible" :csrf-token="props.csrfToken" :persona="state?.persona"
           :qq-status="state ? accountStatus : connectionError ? '状态不可用' : '正在读取'"
           :qq-account="online ? (state?.qq.accountId ?? '') : ''" :qq-name="state?.qq.accountName"
           :qq-activity="online ? state?.thinking ? '正在生成回复' : state?.enabled ? '自动回复已开启' : '自动回复已暂停' : ''">

@@ -174,6 +174,9 @@ fn project(op: &Operation, value: Value) -> Result<Value, Fault> {
             }
             "authorized" => {
                 let mut result = json!({"status":status,"uid":uid()?});
+                if let Some(name) = value["fishName"].as_str().filter(|s| valid_text(s, 40)) {
+                    result["fishName"] = json!(name.trim());
+                }
                 if let Some(stage) = value.get("stage") {
                     let stage = stage
                         .as_str()
@@ -302,17 +305,29 @@ mod tests {
             "scanned",
         ] {
             let raw = json!({"status":status,"uid":"123","stage":"read","qrUrl":"secret",
-                "challengeId":"secret","error":"secret","cookie":"secret"});
+                "challengeId":"secret","error":"secret","cookie":"secret","fishName":"private"});
             assert_eq!(project(&overview, raw).unwrap(), json!({"status":status}));
         }
         let authorized = json!({"status":"authorized","uid":"123"});
         assert_eq!(project(&overview, authorized.clone()).unwrap(), authorized);
+        let named = json!({"status":"authorized","uid":"123","fishName":"鲸鲸"});
+        assert_eq!(project(&overview, named.clone()).unwrap(), named);
+        assert_eq!(project(&Operation::Status {}, named).unwrap(), authorized);
+        for name in [
+            json!(" "),
+            json!("坏\n名"),
+            json!("名".repeat(41)),
+            Value::Null,
+        ] {
+            let raw = json!({"status":"authorized","uid":"123","fishName":name});
+            assert_eq!(project(&overview, raw).unwrap(), authorized);
+        }
         for stage in ["discovery", "select", "read", "summarize", "draft", "diary"] {
             let raw = json!({"status":"authorized","uid":"123","stage":stage,"records":["private"],
-                "cookie":"secret"});
+                "cookie":"secret","fishName":" 鲸鲸 ","profile":{"description":"private"}});
             assert_eq!(
                 project(&overview, raw).unwrap(),
-                json!({"status":"authorized","uid":"123","stage":stage})
+                json!({"status":"authorized","uid":"123","stage":stage,"fishName":"鲸鲸"})
             );
         }
         for raw in [

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import OsGlass from "./OsGlass.vue";
-import { createChatRequest } from "../services/chatGateway";
+import { createChatRequest, type AppPersona } from "../services/chatGateway";
 
 const props = defineProps<{
   visible: boolean;
@@ -10,7 +10,7 @@ const props = defineProps<{
   qqAccount: string;
   qqName?: string;
   qqActivity: string;
-  companion?: string;
+  persona?: Pick<AppPersona, "mode" | "name">;
 }>();
 
 const biliLabels = {
@@ -22,7 +22,7 @@ const biliActivities = {
   summarize: "正在整理观看心得", draft: "正在写互动草稿", diary: "正在写日记",
 };
 type BiliStatus = { status: Exclude<keyof typeof biliLabels, "authorized"> } |
-  { status: "authorized"; uid: string; stage?: keyof typeof biliActivities };
+  { status: "authorized"; uid: string; fishName?: string; stage?: keyof typeof biliActivities };
 type Request = ReturnType<typeof createChatRequest>;
 const isObject = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
@@ -30,6 +30,7 @@ function isBiliStatus(value: unknown): value is BiliStatus {
   if (!isObject(value) || typeof value.status !== "string" || !Object.hasOwn(biliLabels, value.status)) return false;
   return value.status !== "authorized" ||
     (typeof value.uid === "string" && /^[1-9]\d{0,19}$/.test(value.uid) &&
+      (value.fishName === undefined || typeof value.fishName === "string") &&
       (value.stage === undefined || typeof value.stage === "string" && Object.hasOwn(biliActivities, value.stage)));
 }
 
@@ -67,6 +68,12 @@ const bili = poll(request => request("/bilibili-auth", { op: "overview" }, isBil
 
 const biliLogin = computed(() => bili.value ? biliLabels[bili.value.status] : bili.value === null ? "状态不可用" : "正在读取");
 const biliAccount = computed(() => bili.value?.status === "authorized" ? bili.value : undefined);
+const biliActivity = computed(() => {
+  const account = biliAccount.value;
+  if (!account) return "";
+  const name = props.persona && (props.persona.mode === "shared" ? props.persona.name : account.fishName);
+  return (name?.trim() || "") + (account.stage ? biliActivities[account.stage] : "正在休息");
+});
 </script>
 
 <template>
@@ -86,9 +93,7 @@ const biliAccount = computed(() => bili.value?.status === "authorized" ? bili.va
         <h2>B 站账户</h2><span class="badge" :class="{ good: biliAccount }" role="status">{{ biliLogin }}</span>
       </div>
       <p v-if="biliAccount" class="account-identity">UID {{ biliAccount.uid }}</p>
-      <p class="account-activity" role="status">
-        {{ biliAccount ? (companion || "大肥鱼") + (biliAccount.stage ? biliActivities[biliAccount.stage] : "正在休息") : "" }}
-      </p>
+      <p class="account-activity" role="status">{{ biliActivity }}</p>
     </OsGlass>
 
   </div>

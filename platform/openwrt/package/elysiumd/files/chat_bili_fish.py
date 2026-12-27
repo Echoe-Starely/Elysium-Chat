@@ -507,6 +507,7 @@ class BiliFish:
         self.model_retry = None
         self._empty_page = None
         self.diary_backlog = {}
+        self._profile_name = None
 
     def active_stage(self, uid):
         if self.active is None:
@@ -516,6 +517,18 @@ class BiliFish:
         if active_uid == uid and not task.done() and job["status"] == "running":
             return job["stage"]
         return None
+
+    def overview(self, uid):
+        stage = self.active_stage(uid)
+        summary = {"stage": stage} if stage is not None else {}
+        # Avoid reading the whole profile on every status poll.
+        if self._profile_name is None:
+            try:
+                self._profile_name = self.store.profile()["name"]
+            except FishError:
+                return summary
+        summary["fishName"] = self._profile_name
+        return summary
 
     def _account(self, uid):
         if self.account() != uid:
@@ -648,6 +661,7 @@ class BiliFish:
                 profile = self.store.profile()
             else:
                 raise ValueError("invalid fish persona request")
+            self._profile_name = profile["name"]
             return {"status": "persona", "profile": profile}
         required = {"state": {"op"}, "due": {"op"}, "settings": {"op", "uid", "settings"},
                     "schedule": {"op", "uid", "schedule"}, "feedback": {"op", "uid", "bvid", "value"},

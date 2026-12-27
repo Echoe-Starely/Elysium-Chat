@@ -142,9 +142,8 @@ class BiliDaemon:
         summary = {"status": status}
         if status == "authorized":
             uid = summary["uid"] = self.state["uid"]
-            stage = self.fish.active_stage(uid) if self.fish is not None else None
-            if stage is not None:
-                summary["stage"] = stage
+            if self.fish is not None:
+                summary.update(self.fish.overview(uid))
         return summary
 
     async def verify_fish_account(self, uid):

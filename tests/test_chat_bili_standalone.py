@@ -5,12 +5,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 FILES = Path(__file__).resolve().parents[1] / "platform/openwrt/package/elysiumd/files"
 sys.path.insert(0, str(FILES))
 from chat_bili_fish import BEIJING, BiliFish, FishStore, day_at
-from chat_fish_persona import ELYSIA_QUESTION, SHARED_QUESTION
+from chat_bili_fish_model import FishError
+from chat_fish_persona import DEFAULT_FISH_PROFILE, ELYSIA_QUESTION, SHARED_QUESTION
 from chat_fish_relay import compose
 from chat_owner import contact_guide
 
@@ -43,6 +44,22 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
     def restart(self):
         return BiliFish(self.store, lambda: UID, self.discover, self.read, AsyncMock(return_value=True),
                         frames=AsyncMock(), model_call=self.model, now=lambda: NOW, x_database=self.legacy)
+
+    def test_overview_uses_only_the_saved_fish_name_across_renames_and_restart(self):
+        app = self.restart()
+        self.assertEqual(app.overview(UID), {"fishName": DEFAULT_FISH_PROFILE["name"]})
+        fish = dict(name=" 鲸鲸 ", description="独立设置", style="自然", boundaries="不公开隐私")
+        app.operate(dict(op="persona", profile=fish))
+        self.assertEqual(app.overview(UID), {"fishName": "鲸鲸"})
+        with patch.object(self.store, "write", side_effect=OSError), self.assertRaises(FishError):
+            app.operate(dict(op="persona", profile=dict(fish, name="没保存")))
+        with patch.object(app, "active_stage", return_value="read"):
+            self.assertEqual(app.overview(UID), {"stage": "read", "fishName": "鲸鲸"})
+
+        restarted = self.restart()
+        with patch.object(self.store, "read", side_effect=OSError):
+            self.assertEqual(restarted.overview(UID), {})
+        self.assertEqual(restarted.overview(UID), {"fishName": "鲸鲸"})
 
     async def test_same_partner_reads_writes_and_shares_after_restart_without_overwriting_fish(self):
         app = self.restart()
