@@ -349,7 +349,15 @@ fn update(
             cfg.verified = false;
         }
         "persona" => {
-            let v: Persona = parse(body)?;
+            let has_mode = body.get("mode").is_some();
+            let mut v: Persona = parse(body)?;
+            if !has_mode {
+                // Editing the QQ profile in an older console must not change the mode.
+                v.mode = cfg.persona.mode;
+            }
+            if v.shared() && (v.name.trim().is_empty() || v.name.chars().any(char::is_control)) {
+                return Err(fail(422, "persona_invalid", "请给共同使用的人设填写单行角色名称。"));
+            }
             if !v.valid() {
                 return Err(fail(422,"persona_invalid","角色名称最多 80 字，角色简介最多 8000 字，表达方式和边界各最多 4000 字。"));
             }

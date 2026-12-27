@@ -6,6 +6,14 @@ import { GatewayHttpError } from "./authGateway";
 import { isChatBalance, type ChatBalance } from "@elysium/os-contracts";
 
 export type ChatAction = "login" | "refresh" | "refresh-qr" | "sync" | "verify" | "enable" | "pause" | "stop-environment";
+export type PersonaMode = "shared" | "separate";
+export type AppPersona = ChatPersona & { mode?: PersonaMode };
+
+function isAppState(value: unknown): value is ChatState {
+  if (!isChatState(value)) return false;
+  const { mode }: AppPersona = value.persona;
+  return mode === undefined || mode === "shared" || mode === "separate";
+}
 
 export interface ChatGateway {
   balance(): Promise<ChatBalance>;
@@ -14,7 +22,7 @@ export interface ChatGateway {
   action(action: ChatAction): Promise<ChatState>;
   listModels(request: ChatModelsRequest): Promise<ChatModels>;
   saveConfig(config: ChatConfigRequest): Promise<ChatState>;
-  savePersona(persona: ChatPersona): Promise<ChatState>;
+  savePersona(persona: AppPersona): Promise<ChatState>;
   saveRules(rules: ChatRules): Promise<ChatState>;
   saveContacts(contacts: ChatContactsRequest): Promise<ChatState>;
   send(message: ChatSendRequest): Promise<ChatState>;
@@ -55,7 +63,7 @@ export function createChatRequest(options: ChatTransportOptions) {
       throw new ChatRequestError(
         typeof detail.message === "string" ? detail.message : `Chat 服务暂时无法完成操作（${response.status}）`,
         response.status, typeof detail.error === "string" ? detail.error : null,
-        isChatState(detail.state) ? detail.state : undefined,
+        isAppState(detail.state) ? detail.state : undefined,
       );
     }
     if (!validate(payload)) throw new Error("Chat 服务返回的数据格式不兼容，请检查系统版本");
@@ -66,7 +74,7 @@ export function createChatRequest(options: ChatTransportOptions) {
 
 export function createChatGateway(options: ChatTransportOptions): ChatGateway {
   const request = createChatRequest(options);
-  const state = (path = "", body?: unknown) => request(path, body, isChatState);
+  const state = (path = "", body?: unknown) => request(path, body, isAppState);
   return {
     readState: () => state(),
     balance: () => request("/balance", {}, isChatBalance),

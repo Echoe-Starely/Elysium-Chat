@@ -14,7 +14,7 @@ from chat_bili_feedback import ReadingFeedback
 import chat_bili_fish_actions as actions
 import chat_bili_fish_publish as publishing
 from chat_bili_fish_diary import DEFAULT_DIARY_TIME, FishDiary, day_at, diary_status, requested_day, _common_topics, _connection, _clue, _aspects, reading_growth
-from chat_fish_persona import DEFAULT_FISH_PROFILE, FISH_PERSONA, profile_value, with_fish_profile
+from chat_fish_persona import DEFAULT_FISH_PROFILE, FISH_PERSONA, companion_profile, profile_value, with_fish_profile
 
 
 DEFAULTS = {"interests": [], "exclude": [], "thoughts": True}
@@ -589,7 +589,7 @@ class BiliFish:
             backlog.discard(day)
         return None, ""
 
-    def _start_diary(self, state, model, day, request_id):
+    def _start_diary(self, state, model, day, request_id, companion=None):
         model_endpoint(model)
         uid = state["uid"]
         previous = state["job"]["requestId"]
@@ -597,7 +597,7 @@ class BiliFish:
             self.store.put(uid, "request-" + previous, True)
         state["job"] = _job("running", request_id, "diary", trigger="diary")
         self.store.put(uid, "state", state)
-        self.active = (uid, asyncio.create_task(self._run(state, model, diary_day=day)), state)
+        self.active = (uid, asyncio.create_task(self._run(state, model, diary_day=day, companion=companion)), state)
 
     def public_today(self, data):
         if data != {"op": "today"}:
@@ -639,6 +639,10 @@ class BiliFish:
                     "actions": {"op", "uid", "actions"}, "draft": {"op", "uid", "bvid", "requestId", "model"},
                     "diary": {"op", "uid"}, "diaryrun": {"op", "uid", "requestId", "model"},
                     "run": {"op", "uid", "requestId", "model"}, "tick": {"op", "uid", "requestId", "model"}}
+        companion = None
+        if op in ("run", "tick", "draft", "diaryrun") and "companion" in data:
+            required[op].add("companion")
+            companion = companion_profile(data["companion"])
         if op == "run" and "bvid" in data:
             required["run"].add("bvid")
             if not isinstance(data["bvid"], str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", data["bvid"]):
@@ -704,7 +708,7 @@ class BiliFish:
                 job.update(status="running", error="")
                 self.store.put(uid, "state", state)
                 self.reading_started_at = resume["started"]
-                self.active = (uid, asyncio.create_task(self._run(state, data["model"])), state)
+                self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion)), state)
                 return {"status":"started"} if op == "tick" else self._public(state, now)
         if op in ("due", "tick"):
             if self.active is not None:
@@ -718,7 +722,7 @@ class BiliFish:
                     if diary_request != data["requestId"]:
                         return {"status": "idle"}
                     try:
-                        self._start_diary(state, data["model"], diary_day, diary_request)
+                        self._start_diary(state, data["model"], diary_day, diary_request, companion)
                     except FishError as error:
                         if error.code != "model_required":
                             raise
@@ -814,7 +818,7 @@ class BiliFish:
             if not self.diary.pending(uid, day, state["settings"]["thoughts"]):
                 self.store.put(uid, "request-" + request_id, True)
                 return self._public(state, now)
-            self._start_diary(state, data["model"], day, request_id)
+            self._start_diary(state, data["model"], day, request_id, companion)
             return self._public(state, now)
         if op == "draft":
             row = next((r for r in state["records"] if r["bvid"] == data["bvid"]), None)
@@ -830,7 +834,7 @@ class BiliFish:
                 self.store.put(uid, "request-" + job["requestId"], True)
             state["job"] = _job("running", request_id, "draft", trigger="preview")
             self.store.put(uid, "state", state)
-            self.active = (uid, asyncio.create_task(self._run(state, data["model"], preview=row)), state)
+            self.active = (uid, asyncio.create_task(self._run(state, data["model"], preview=row, companion=companion)), state)
             return self._public(state, now)
         requested = data.get("bvid")
         if requested and not self.store.eligible(state, {"bvid": requested}, now):
@@ -867,7 +871,7 @@ class BiliFish:
         # Exact receipt, budget and slot watermark are in the same atomic state replacement.
         self.store.put(uid, "state", state)
         self.reading_started_at = now
-        self.active = (uid, asyncio.create_task(self._run(state, data["model"])), state)
+        self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion)), state)
         return {"status": "started"} if op == "tick" else self._public(state, now)
 
     def _impressions(self, state, day, diary):
@@ -1364,7 +1368,7 @@ class BiliFish:
                 raise failure
             receipt["initial"] = receipt["reason"]
 
-    async def _run(self, state, model, *, preview=None, diary_day=None):
+    async def _run(self, state, model, *, preview=None, diary_day=None, companion=None):
         job = state["job"]
         reading = state.get("resume")
         report = _reading_report(self.store, state["uid"], job) if reading and reading["resumes"] else None
@@ -1375,7 +1379,7 @@ class BiliFish:
             failures.append({"attempt": job["attempted"], "step": _failure_step(job, error), "error": code})
 
         try:
-            profile = self.store.profile()
+            profile = companion if companion is not None else self.store.profile()
             if diary_day is not None:
                 await self._write_diary(state, model, diary_day, profile)
                 job.update(status="done", stage="idle")

@@ -10,6 +10,7 @@ const props = defineProps<{
   qqAccount: string;
   qqName?: string;
   qqActivity: string;
+  companion?: string;
 }>();
 
 const biliLabels = {
@@ -17,8 +18,8 @@ const biliLabels = {
   error: "登录异常", waiting: "等待扫码", scanned: "等待手机确认", authorized: "已登录",
 };
 const biliActivities = {
-  discovery: "大肥鱼正在找视频", select: "大肥鱼正在找视频", read: "大肥鱼正在看视频",
-  summarize: "大肥鱼正在整理观看心得", draft: "大肥鱼正在写互动草稿", diary: "大肥鱼正在写日记",
+  discovery: "正在找视频", select: "正在找视频", read: "正在看视频",
+  summarize: "正在整理观看心得", draft: "正在写互动草稿", diary: "正在写日记",
 };
 type BiliStatus = { status: Exclude<keyof typeof biliLabels, "authorized"> } |
   { status: "authorized"; uid: string; stage?: keyof typeof biliActivities };
@@ -86,7 +87,7 @@ const biliAccount = computed(() => bili.value?.status === "authorized" ? bili.va
       </div>
       <p v-if="biliAccount" class="account-identity">UID {{ biliAccount.uid }}</p>
       <p class="account-activity" role="status">
-        {{ biliAccount ? biliAccount.stage ? biliActivities[biliAccount.stage] : "大肥鱼正在休息" : "" }}
+        {{ biliAccount ? (companion || "大肥鱼") + (biliAccount.stage ? biliActivities[biliAccount.stage] : "正在休息") : "" }}
       </p>
     </OsGlass>
 

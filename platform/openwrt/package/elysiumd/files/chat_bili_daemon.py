@@ -30,7 +30,8 @@ APP_DATA = Path("/mnt/elysium-data/applications/elysium.chat")
 SOCKET = Path("/var/run/elysium-bili/control.sock")
 OPENWRT_SODIUM = "/usr/lib/libsodium.so.26"
 MAX_REQUEST = 1024
-MAX_FISH_REQUEST = 24 * 1024
+# A shared QQ persona can contain 16,080 Unicode characters plus the model settings.
+MAX_FISH_REQUEST = 100 * 1024
 MAX_RELAY_REQUEST = 100 * 1024
 RECOVERY_INTERVAL = 15
 VERIFY_INTERVAL = 5 * 60

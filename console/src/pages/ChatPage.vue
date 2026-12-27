@@ -19,7 +19,7 @@ import ChatLoginAccounts from "../components/ChatLoginAccounts.vue";
 import ChatAccountOverview from "../components/ChatAccountOverview.vue";
 import ChatFishPersona from "../components/ChatFishPersona.vue";
 import { chatFishTabs, chatQqTabs, chatWorkspaceTab, chatWorkspaceTabs, readApplicationTab, writeApplicationTab } from "../services/workspacePreferences";
-import { createChatGateway } from "../services/chatGateway";
+import { createChatGateway, type AppPersona, type PersonaMode } from "../services/chatGateway";
 import { interfaceLocale, interfaceTimeZone } from "../services/interfacePreferences";
 import { contactKey, useChatSession } from "../services/useChatSession";
 const chatLogo = nativeLogo("chat");
@@ -51,6 +51,40 @@ const active = ref(readApplicationTab("chat"));
 const lastQqTab = ref("rules");
 const lastFishTab = ref("fish");
 const personaSection = ref("qq");
+const modeOf = (profile?: AppPersona) => profile?.mode ?? "separate";
+const shared = computed(() => modeOf(persona.value) === "shared");
+const modeEdited = computed(() => modeOf(persona.value) !== modeOf(state.value?.persona));
+const companion = computed(() => modeOf(state.value?.persona) === "shared" ? state.value?.persona.name.trim() : undefined);
+// Only adapt the two unmodified factory sentences that refer to the second character.
+const separateSummary = "你在 QQ 上和朋友聊生活，也爱听养鱼伙伴讲逛到的新鲜事。";
+const factoryText = {
+  separate: {
+    summary: "你是爱莉希雅，在 QQ 上和朋友聊生活，也爱听蓝色大肥鱼讲她逛到的新鲜事。",
+    boundaries: "分清自己亲历的事和朋友告诉你的事。只转述大肥鱼愿意分享的话，尊重她的私人日记。",
+  },
+  shared: {
+    summary: "你平时在 QQ 上和朋友聊生活，也爱逛 B 站，把看视频时发现的趣事分享给朋友。",
+    boundaries: "只分享自己确实看到的内容，分清事实和感想，保留私人日记里的想法。",
+  },
+};
+function chooseMode(mode: PersonaMode) {
+  if (!persona.value || busy.value || mode === modeOf(persona.value)) return;
+  const before = factoryText[modeOf(persona.value)];
+  const next: AppPersona = { ...persona.value, mode };
+  for (const field of ["summary", "boundaries"] as const) {
+    if (next[field] === before[field]) next[field] = factoryText[mode][field];
+  }
+  if (mode === "shared" && next.summary === separateSummary) next.summary = factoryText.shared.summary;
+  if (next.name.trim() !== "爱莉希雅" && next.summary === factoryText.separate.summary) next.summary = separateSummary;
+  clearSaveFeedback();
+  personaSection.value = "qq";
+  persona.value = next;
+}
+function resetPersona() {
+  clearSaveFeedback();
+  if (state.value) persona.value = { ...state.value.persona };
+}
+watch(shared, value => { if (value) personaSection.value = "qq"; });
 const fishFocus = ref("");
 function openFish(bvid: string) {
   fishFocus.value = bvid;
@@ -144,10 +178,24 @@ const lastActivity = computed(() => {
     <template v-for="tab in chatWorkspaceTabs" :key="tab.value" #[tab.value]>
       <template v-if="frameTab === tab.value">
         <PageHeading v-if="frameTab !== 'fish'" :class="{ 'chat-overview-heading': active === 'overview', 'chat-account-heading': active === 'account', 'chat-messages-heading': active === 'messages', 'chat-settings-heading': frameTab === 'qq' || active === 'persona' }">
-          <h1>{{ tab.label }}</h1>
+          <div v-if="active === 'persona' && persona" class="persona-heading">
+            <h1>{{ tab.label }}</h1>
+            <OsGlass class="persona-mode" as="div">
+              <eu-segmented aria-label="伙伴数量" :value="modeOf(persona)" @eu-change="chooseMode($event.detail.value)">
+                <button type="button" value="shared" :disabled="busy">一个伙伴</button>
+                <button type="button" value="separate" :disabled="busy">两个伙伴</button>
+              </eu-segmented>
+            </OsGlass>
+          </div>
+          <h1 v-else>{{ tab.label }}</h1>
           <div v-if="active !== 'persona' || personaSection === 'qq'" class="heading-actions">
             <span v-if="error || (connectionError && active !== 'account')" role="alert">{{ error || connectionError }}</span>
             <span v-else-if="success" role="status">{{ success }}</span>
+            <template v-if="active === 'persona' && modeEdited">
+              <span v-if="!error && !connectionError" role="status">尚未保存</span>
+              <ActionButton glass :disabled="busy" :action="resetPersona">撤销</ActionButton>
+              <ActionButton glass :disabled="busy" :action="savePersona">保存人设</ActionButton>
+            </template>
             <template v-if="active === 'rules' && state && rules && rulesEdited">
               <span v-if="!error && !connectionError && !success" role="status">有未保存修改</span>
               <ActionButton glass :disabled="busy" :action="() => { clearSaveFeedback(); rules = { ...state!.rules } }">撤销</ActionButton>
@@ -158,7 +206,12 @@ const lastActivity = computed(() => {
         <eu-segmented v-if="frameTab === 'qq'" class="page-tabs chat-subnav" aria-label="QQ 设置分类" :value="active" @eu-change="active = $event.detail.value">
           <button v-for="section in chatQqTabs" :key="section.value" type="button" :value="section.value">{{ section.label }}</button>
         </eu-segmented>
-        <eu-segmented v-if="active === 'persona'" class="page-tabs chat-subnav" aria-label="人设分类" :value="personaSection" @eu-change="personaSection = $event.detail.value">
+        <p v-if="active === 'persona' && persona" class="persona-description">
+          <template v-if="shared">QQ 聊天、看视频和写日记都用这份人设。原来的养鱼人设会保留。</template>
+          <template v-else-if="modeEdited">保存后，QQ 伙伴继续用这份人设，养鱼伙伴恢复原来的人设。</template>
+          <template v-else>QQ 伙伴陪你聊天，养鱼伙伴看视频、写日记。开启每日私信后，QQ 伙伴会转述养鱼伙伴的分享。</template>
+        </p>
+        <eu-segmented v-if="active === 'persona' && !shared && !modeEdited" class="page-tabs chat-subnav" aria-label="人设分类" :value="personaSection" @eu-change="personaSection = $event.detail.value">
           <button v-for="section in personaTabs" :key="section.value" type="button" :value="section.value">{{ section.label }}</button>
         </eu-segmented>
         <ChatFishPersona v-if="active === 'persona'" v-show="personaSection === 'fish'" :active="props.visible && personaSection === 'fish'"
@@ -167,11 +220,11 @@ const lastActivity = computed(() => {
           <eu-segmented class="page-tabs chat-subnav fish-subnav" aria-label="养鱼分类" :value="active" @eu-change="active = $event.detail.value">
             <button v-for="section in chatFishTabs" :key="section.value" type="button" :value="section.value">{{ section.label }}</button>
           </eu-segmented>
-          <ChatBiliFish v-if="props.visible" :key="props.csrfToken ?? ''" :csrf-token="props.csrfToken"
+          <ChatBiliFish v-if="props.visible" :key="props.csrfToken ?? ''" :csrf-token="props.csrfToken" :companion="companion"
             :view="active === 'fish-settings' ? 'settings' : 'diary'" :focus-bvid="fishFocus" @account="active = 'account'" @models="active = 'models'" />
         </template>
         <template v-else-if="active === 'persona' && personaSection === 'fish'"><!-- The independent editor above retains unsaved changes when switching personas. --></template>
-        <ChatAccountOverview v-else-if="active === 'overview'" :visible="props.visible" :csrf-token="props.csrfToken"
+        <ChatAccountOverview v-else-if="active === 'overview'" :visible="props.visible" :csrf-token="props.csrfToken" :companion="companion"
           :qq-status="state ? accountStatus : connectionError ? '状态不可用' : '正在读取'"
           :qq-account="online ? (state?.qq.accountId ?? '') : ''" :qq-name="state?.qq.accountName"
           :qq-activity="online ? state?.thinking ? '正在生成回复' : state?.enabled ? '自动回复已开启' : '自动回复已暂停' : ''">
@@ -246,14 +299,18 @@ const lastActivity = computed(() => {
         </OsGlass>
 
         <OsGlass v-else-if="active === 'persona' && persona" class="card form-stack chat-persona-card" @input="clearSaveFeedback">
-          <h2>角色资料</h2>
+          <h2>{{ shared ? "共同人设" : "角色资料" }}</h2>
+          <div v-if="shared" class="persona-sharing">
+            <p>要让伙伴主动发来视频，请在「养鱼设置」开启定时阅读和「允许分享给 QQ 主号」。</p>
+            <ActionButton v-if="!modeEdited" glass :action="() => { active = 'fish-settings' }">设置每日分享</ActionButton>
+          </div>
           <label class="field">角色名称<input v-model="persona.name" maxlength="80"></label>
           <label class="field">角色简介<textarea v-model="persona.summary" rows="9" placeholder="可粘贴完整人设，最多 8000 字"></textarea></label>
           <label class="field">表达方式<textarea v-model="persona.voice" rows="7" maxlength="4000"></textarea></label>
           <label class="field">边界与立场<textarea v-model="persona.boundaries" rows="7" maxlength="4000"></textarea></label>
           <div class="form-actions">
             <ActionButton glass :disabled="busy" :action="savePersona">保存人设</ActionButton>
-            <ActionButton glass :disabled="busy" :action="() => { clearSaveFeedback(); persona = { ...state!.persona } }">撤销未保存修改</ActionButton>
+            <ActionButton glass :disabled="busy" :action="resetPersona">撤销未保存修改</ActionButton>
           </div>
         </OsGlass>
 
@@ -400,5 +457,17 @@ const lastActivity = computed(() => {
 .chat-view .chat-overview-heading { max-inline-size: 1160px; min-height: 0; padding-block: 20px 24px; flex-wrap: wrap; }
 .chat-view .chat-account-heading { max-inline-size: 75rem; min-height: 0; padding-block: 20px 24px; }
 .chat-subnav { flex-wrap: wrap; gap: 0 clamp(4px, 1.5vw, 24px); }
+.persona-heading { display:flex; align-items:center; flex-wrap:wrap; gap:12px 20px; }
+.persona-heading h1 { margin:0; }
+.persona-mode { border-radius:24px; }
+.persona-mode eu-segmented { display:flex; padding:4px; }
+.persona-mode button { min-height:36px; padding:4px 16px; border:0; border-radius:22px; color:var(--os-muted); background:none; }
+.persona-mode button:enabled:hover { color:var(--os-text); }
+.persona-mode [aria-checked="true"] { color:var(--os-text); background:var(--os-selection); font-weight:600; }
+.persona-description { margin:0 0 16px; line-height:1.6; color:var(--os-muted); }
+.persona-sharing { display:flex; align-items:center; flex-wrap:wrap; gap:8px 16px; }
+@media (pointer:coarse) {
+  .persona-mode button { min-height:44px; }
+}
 .fish-subnav { margin-block-start: 12px; }
 </style>

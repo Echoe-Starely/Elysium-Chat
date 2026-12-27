@@ -68,6 +68,7 @@ struct Edition {
     question: String,
     answer: String,
     links: Vec<String>,
+    same_author: bool,
 }
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
@@ -86,6 +87,8 @@ impl Edition {
         }
         let day = get("date")?;
         let question = get("question")?;
+        let author = public["companion"].as_str();
+        let same_author = author == cfg.persona.shared().then(|| cfg.persona.name.trim());
         let reply = &public["reply"];
         let (answer, links) = if reply.is_null() {
             ("", Vec::new())
@@ -117,6 +120,7 @@ impl Edition {
                 scope,
                 day,
                 question,
+                author,
                 answer,
                 links,
                 cfg.persona,
@@ -131,6 +135,7 @@ impl Edition {
             question: question.into(),
             answer: answer.into(),
             links,
+            same_author,
         })
     }
 }
@@ -148,6 +153,9 @@ impl Ledger {
         }
         if d.answer.is_empty() {
             return "empty";
+        }
+        if !d.same_author {
+            return "previous";
         }
         if self.draft_key == d.key {
             return "draft";
@@ -173,7 +181,7 @@ impl Ledger {
             "phase":phase,"text":visible})
     }
     fn due(&self, d: &Edition, to: &Option<Recipient>, evening: bool, now: u64) -> bool {
-        !d.answer.is_empty()
+        d.same_author && !d.answer.is_empty()
             && (self.requested == d.key || d.day > self.dispatch_day && evening && self.enabled(to))
             && (self.failed_key != d.key || now >= self.retry_at)
             && (self.requested == d.key || self.review_key != d.key || now >= self.review_after)
@@ -371,7 +379,8 @@ mod native {
             };
             let reviewed: Result<Value, Fault> = session.request(
                 "fish-review",
-                json!({"accountId":to.account,"targetId":to.owner,"day":day.day,"answer":day.answer}),
+                json!({"accountId":to.account,"targetId":to.owner,"day":day.day,"answer":day.answer,
+                       "mode":cfg.persona.mode}),
             );
             Some(reviewed.unwrap_or(Value::Null))
         } else {
@@ -481,7 +490,7 @@ fn dispatch(
     mut persist: impl FnMut(&Ledger) -> Result<(), Fault>,
     send: impl FnOnce(Value) -> Result<(), Fault>,
 ) -> Result<(), Fault> {
-    if !ledger.enabled(&Some(to.clone()))
+    if !day.same_author || !ledger.enabled(&Some(to.clone()))
         || (ledger.reviewed_text.is_none() && ledger.draft_key != day.key)
         || ledger.dispatch_day >= day.day
     {
@@ -583,6 +592,33 @@ mod tests {
             "sources":[{"bvid":"BV1234567890","url":"https://www.bilibili.com/video/BV1234567890/?p=1"}],
             "reply":{"text":"我喜欢这个标签功能。","refs":["BV1234567890"]}})
     }
+    #[test]
+    fn a_mode_switch_cannot_relabel_an_edition_or_repeat_a_dispatch() {
+        let mut cfg = config();
+        let to = recipient(&cfg);
+        let mut page = public();
+        let old = Edition::from_public(&page, &cfg).unwrap();
+        let mut ledger = Ledger {
+            grant: to.clone(), draft_key: old.key.clone(), text: "朋友的转述".into(),
+            ..Ledger::default()
+        };
+        cfg.persona.mode = super::super::settings::PersonaMode::Shared;
+        let changed = Edition::from_public(&page, &cfg).unwrap();
+        assert!(!ledger.due(&changed, &to, true, 1));
+        assert_eq!(ledger.view(&changed, &to)["phase"], "previous");
+        assert_eq!(ledger.view(&changed, &to)["text"], "");
+        page["companion"] = json!(cfg.persona.name);
+        let shared = Edition::from_public(&page, &cfg).unwrap();
+        assert!(ledger.due(&shared, &to, true, 1));
+        assert!(!ledger.due(&shared, &to, false, 1));
+        assert_eq!(ledger.phase(&shared, &to), "available");
+        ledger.dispatch_day = shared.day.clone();
+        ledger.dispatch_to = to.clone();
+        ledger.confirmed = true;
+        assert!(!ledger.due(&old, &to, true, 1));
+        assert_eq!(ledger.phase(&shared, &to), "sent");
+    }
+
     #[test]
     fn shared_turn_and_configured_voice_determine_the_draft() {
         let mut cfg = config();

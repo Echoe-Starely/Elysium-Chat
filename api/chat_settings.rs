@@ -14,9 +14,19 @@ pub(super) struct Model {
     pub model: String,
 }
 
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum PersonaMode {
+    #[default]
+    Separate,
+    Shared,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Persona {
+    #[serde(default)]
+    pub mode: PersonaMode,
     pub name: String,
     pub summary: String,
     pub voice: String,
@@ -202,8 +212,14 @@ impl Model {
     }
 }
 impl Persona {
+    pub fn shared(&self) -> bool {
+        self.mode == PersonaMode::Shared
+    }
+
     pub fn valid(&self) -> bool {
         text(&self.name, 80)
+            && (!self.shared() || (!self.name.trim().is_empty()
+                && !self.name.chars().any(char::is_control)))
             && text(&self.summary, 8000)
             && [&self.voice, &self.boundaries]
                 .iter()

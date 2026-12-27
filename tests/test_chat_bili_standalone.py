@@ -10,12 +10,16 @@ from unittest.mock import AsyncMock
 FILES = Path(__file__).resolve().parents[1] / "platform/openwrt/package/elysiumd/files"
 sys.path.insert(0, str(FILES))
 from chat_bili_fish import BEIJING, BiliFish, FishStore, day_at
+from chat_fish_persona import ELYSIA_QUESTION, SHARED_QUESTION
+from chat_fish_relay import compose
+from chat_owner import contact_guide
 
 
 UID = "42"
 VIDEO = "BV0000000100"
 MODEL = {"baseUrl": "http://127.0.0.1:11434/v1", "model": "offline", "apiKey": ""}
 NOW = int(datetime(2026, 1, 2, 10, 0, 30, tzinfo=BEIJING).timestamp())
+COMPANION = dict(mode="shared", name="小禾", summary="喜欢植物。" * 1600, voice="慢慢说", boundaries="")
 
 
 class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
@@ -39,6 +43,73 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
     def restart(self):
         return BiliFish(self.store, lambda: UID, self.discover, self.read, AsyncMock(return_value=True),
                         frames=AsyncMock(), model_call=self.model, now=lambda: NOW, x_database=self.legacy)
+
+    async def test_same_partner_reads_writes_and_shares_after_restart_without_overwriting_fish(self):
+        app = self.restart()
+        fish = dict(name="蓝蓝", description="独立设置", style="自然", boundaries="不公开隐私")
+        app.operate(dict(op="persona", profile=fish))
+        app.operate(dict(op="settings", uid=UID, settings=dict(interests=["Nature"], exclude=[], thoughts=True)))
+        app.operate(dict(op="diaryclock", time="09:00"))
+        app.operate(dict(op="schedule", uid=UID, schedule=dict(enabled=True, dailyLimit=1,
+                    windows=[dict(start="10:00", end="10:01", wakes=1)])))
+        passage = dict(text="我看到一棵树。", refs=[dict(id=0, evidenceIndex=0)])
+        self.model.side_effect = [{"picks":[0]}, dict(summary="A tree.", thought="PRIVATE", references=[0]),
+                                  dict(summary=passage, publicDiary=passage, reply=passage),
+                                  dict(privateDiary=dict(passage, text="PRIVATE"))]
+        for _ in range(2):
+            service = self.restart()
+            due = service.operate(dict(op="due"))
+            self.assertEqual(due["status"], "due")
+            accepted = service.operate(dict(op="tick", uid=UID, requestId=due["requestId"],
+                                            model=MODEL, companion=COMPANION))
+            self.assertEqual(accepted["status"], "started")
+            await service.active[1]
+        self.assertEqual(self.model.await_count, 4)
+        for call in self.model.await_args_list:
+            model, prompt, material = call.args[:3]
+            self.assertIn(COMPANION["summary"], prompt)
+            self.assertIn("小禾", prompt)
+            self.assertNotIn("爱莉", prompt)
+            self.assertNotIn("蓝蓝", prompt)
+            if "sources" in material:
+                self.assertEqual(material["question"], SHARED_QUESTION)
+                self.assertNotIn("PRIVATE", str(material))
+        reopened = self.restart()
+        day = reopened.public_today({"op":"today"})
+        self.assertEqual(day["companion"], "小禾")
+        self.assertEqual(day["reply"]["refs"], [VIDEO])
+        self.assertNotIn("PRIVATE", str(day))
+        self.assertEqual(reopened.operate(dict(op="persona"))["profile"], fish)
+        self.assertEqual(reopened.operate(dict(op="diary", uid=UID))["companion"], "小禾")
+        self.assertEqual(reopened.operate(dict(op="due"))["status"], "idle")
+
+    async def test_preview_and_owner_review_use_the_right_speaker(self):
+        generate = AsyncMock(return_value={"text":"我今天看到树长新叶了。"})
+        data = dict(persona=COMPANION, model=MODEL, question=SHARED_QUESTION, answer="树长新叶了。")
+        await compose(data, generate)
+        self.assertEqual(generate.await_args.args[2], {"reading":data["answer"]})
+        self.assertIn("第一人称", generate.await_args.args[1])
+        self.assertNotIn("大肥鱼", generate.await_args.args[1])
+        self.assertIn("第一人称", contact_guide(True, True))
+        self.assertNotIn("转述", contact_guide(True, False))
+        with self.assertRaises(ValueError):
+            await compose(dict(data, question=ELYSIA_QUESTION), generate)
+        legacy = {k:v for k,v in COMPANION.items() if k != "mode"}
+        await compose(dict(data, persona=legacy, question=ELYSIA_QUESTION), generate)
+        self.assertIn("fishReply", generate.await_args.args[2])
+        self.assertIn("不要说自己看了视频", generate.await_args.args[1])
+        self.assertIn("转述", contact_guide(False, True))
+
+    async def test_invalid_companion_cannot_start_or_overwrite_a_task(self):
+        app = self.restart()
+        for value in [None, dict(COMPANION, mode="separate"), dict(COMPANION, name="a\nb"),
+                      dict(COMPANION, summary="字"*8001), dict(COMPANION, contacts={})]:
+            with self.assertRaises(ValueError):
+                app.operate(dict(op="run", uid=UID, requestId="a"*32, model=MODEL, companion=value))
+        with self.assertRaises(ValueError):
+            app.operate(dict(op="persona", companion=COMPANION))
+        self.assertEqual(app.operate(dict(op="state"))["quota"]["used"], 0)
+        self.model.assert_not_called()
 
     async def test_scheduled_read_after_restart_uses_only_this_account(self):
         app = self.restart()

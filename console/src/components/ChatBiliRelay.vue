@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
 import { biliRelayGateway, type FishRelay } from "../services/chatBiliFish";
 
-const props = defineProps<{ uid: string; csrfToken?: string | null; refreshKey: string }>();
+const props = defineProps<{ uid: string; csrfToken?: string | null; refreshKey: string; companion?: string }>();
 const request = biliRelayGateway(createChatRequest({ csrfTokenProvider: () => props.csrfToken ?? null }));
 const relay = ref<FishRelay>();
 const enabled = ref(false);
@@ -14,9 +14,10 @@ let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 const status = computed(() => {
   switch (relay.value?.phase) {
-    case "empty": return "等大肥鱼写好今天的公开回答，就可以预览私信。";
-    case "available": return "今天的公开回答已写好，可以请爱莉希雅起草。";
-    case "writing": return "爱莉希雅正在整理私信…";
+    case "empty": return "等今天的日记写好、有可分享的内容时，就能预览私信。";
+    case "previous": return "今天的内容来自之前的人设，不会用当前身份发送。下次写日记时会使用新人设。";
+    case "available": return "今天有可以分享的视频了。";
+    case "writing": return "正在整理私信…";
     case "draft": return "已起草，尚未发送。";
     case "sent": return "已发送给授权的 QQ 主号。";
     case "unconfirmed": return "发送结果尚未确认。";
@@ -52,22 +53,22 @@ async function load(op: "state" | "settings" | "preview" = "state") {
   }
 }
 function refreshVisible() { if (!document.hidden) void load(); }
-watch(() => props.refreshKey, refreshVisible, { immediate: true });
+watch([() => props.refreshKey, () => props.companion], refreshVisible, { immediate: true });
 onMounted(() => document.addEventListener("visibilitychange", refreshVisible));
 onBeforeUnmount(() => { revision++; clearTimeout(timer); document.removeEventListener("visibilitychange", refreshVisible); });
 </script>
 
 <template>
-  <section class="relay-section form-stack" aria-label="爱莉希雅的 QQ 私信">
-    <h3>爱莉希雅的 QQ 私信</h3>
+  <section class="relay-section form-stack" aria-label="每日 QQ 私信">
+    <h3>每日 QQ 私信</h3>
     <template v-if="relay">
-      <small>爱莉希雅只转述大肥鱼今天的公开回答。预览不读取 QQ 私聊，实际措辞可能不同。</small>
+      <small>{{ companion ? companion + "会直接和你聊自己看过的视频。" : "QQ 伙伴会转述养鱼伙伴今天想分享的事。" }}私信附上视频链接，不包含私人日记。</small>
       <p role="status">{{ status }}</p>
       <p v-if="relay.text" class="relay-text">{{ relay.text }}</p>
       <button v-if="relay.phase === 'available' || (relay.phase === 'failed' && !relay.text)" class="pill self-start"
-        type="button" :disabled="busy" @click="load('preview')">预览爱莉希雅的私信</button>
+        type="button" :disabled="busy" @click="load('preview')">预览私信</button>
       <label><input type="checkbox" v-model="enabled" :disabled="busy || (!relay.canEnable && !relay.enabled)"> 允许分享给 QQ 主号</label>
-      <small>北京时间 21:00 后只分享当天的公开回答，每天最多一次。开启 QQ 会话记忆后，模型会先看主号私聊，再决定是否发送。</small>
+      <small>北京时间 21:00 后只分享当天的内容，每天最多一次。预览不读取私聊。开启 QQ 会话记忆后，伙伴会结合主号私聊决定是否发送和怎么说。</small>
       <p v-if="!relay.canEnable && !relay.enabled">请先在 QQ 设置绑定已授权的主号。</p>
       <button v-if="enabled !== relay.enabled" class="pill self-start" type="button" :disabled="busy || (enabled && !relay.canEnable)"
         @click="load('settings')">保存每日私信设置</button>
@@ -82,5 +83,6 @@ onBeforeUnmount(() => { revision++; clearTimeout(timer); document.removeEventLis
 
 <style scoped>
 .relay-section { min-width: 0; padding-block-start: .8rem; border-top: 1px solid var(--border, #8886); }
+.relay-section small { overflow-wrap: anywhere; }
 .relay-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

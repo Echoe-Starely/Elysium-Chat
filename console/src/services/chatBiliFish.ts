@@ -79,6 +79,7 @@ interface VideoImpression {
   publications: NonNullable<FishRecord["publications"]>;
 }
 export interface FishDiary {
+  companion?: string;
   status: "diary"; uid: string; date: string; count: number; privateEnabled: boolean; question: string; pending?: boolean;
   diaryStatus?: DiaryStatus;
   sources: { bvid: string; page: 1; title: string; url: string }[];
@@ -88,7 +89,7 @@ export interface FishDiary {
 type DiaryResponse = FishDiary | Exclude<FishResponse, FishReady>;
 export interface FishRelay {
   status: "ready"; date: string; enabled: boolean; canEnable: boolean;
-  phase: "empty" | "available" | "writing" | "draft" | "sent" | "unconfirmed" | "failed"; text: string;
+  phase: "empty" | "previous" | "available" | "writing" | "draft" | "sent" | "unconfirmed" | "failed"; text: string;
 }
 type RelayCommand = { op: "state" | "preview"; uid: string } | { op: "settings"; uid: string; enabled: boolean };
 export type FishCommand = { op: "state" } | { op: "settings"; uid: string; settings: FishSettings } |
@@ -246,6 +247,7 @@ function validDiary(value: unknown): value is DiaryResponse {
   if (value.status === "idle") return true;
   if (value.status === "error") return code(value.error);
   if (value.status !== "diary" || !id(value.uid) || !validFishDate(value.date) || !integer(value.count, 0, 36) ||
+      (value.companion !== undefined && (!text(value.companion, 80) || !value.companion.trim())) ||
       !validDiaryStatus(value.diaryStatus) ||
       (value.pending !== undefined && typeof value.pending !== "boolean") ||
       !Array.isArray(value.sources) || value.sources.length !== value.count || typeof value.privateEnabled !== "boolean" ||
@@ -355,7 +357,7 @@ export function diaryClockGateway(request: ReturnType<typeof createChatRequest>)
 export function biliRelayGateway(request: ReturnType<typeof createChatRequest>) {
   function valid(value: unknown): value is FishRelay {
     return object(value) && value.status === "ready" && typeof value.enabled === "boolean" && typeof value.canEnable === "boolean" &&
-      (value.date === "" || validFishDate(value.date)) && ["empty", "available", "writing", "draft", "sent", "unconfirmed", "failed"].includes(String(value.phase)) &&
+      (value.date === "" || validFishDate(value.date)) && ["empty", "previous", "available", "writing", "draft", "sent", "unconfirmed", "failed"].includes(String(value.phase)) &&
       typeof value.text === "string";
   }
   return (command: RelayCommand) => request("/bilibili-relay", command, valid);

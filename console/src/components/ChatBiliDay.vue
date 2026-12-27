@@ -7,16 +7,16 @@ import cover from "./fish-writing-scene.webp";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
 import { biliDiaryGateway, fishMessages, publicationLabels, validFishDate, type DiaryPart, type FishDiary, type FishReady } from "../services/chatBiliFish";
 
-const props = defineProps<{ account?: FishReady; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
+const props = defineProps<{ account?: FishReady; companion?: string; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
 const emit = defineEmits<{ write: [date: string]; settled: [date: string]; refreshAccount: []; login: [] }>();
 const transport = createChatRequest({ csrfTokenProvider: () => props.csrfToken ?? null });
 const request = biliDiaryGateway(transport);
-const tabs = [
+const tabs = computed(() => [
   { value: "impressions", label: "感想" },
   { value: "reader", label: "写给你的日记" },
-  { value: "personal", label: "她自己的日记" },
-  { value: "conversation", label: "朋友对话" },
-];
+  { value: "personal", label: author.value ? "私人日记" : "她自己的日记" },
+  { value: "conversation", label: author.value ? "今日分享" : "朋友对话" },
+]);
 const sizes = [{ value: 16, label: "小" }, { value: 18, label: "标准" }, { value: 21, label: "大" }];
 const id = useId();
 const chapter = ref("reader");
@@ -35,13 +35,20 @@ const beijingDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai",
 const chineseDay = new Intl.DateTimeFormat("zh-CN", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric", weekday: "long" });
 const today = computed(() => props.account?.quota?.date || serverDate.value || beijingDay.format(new Date()));
 const shownDate = computed(() => selectedDate.value || entry.value?.date || today.value);
+const author = computed(() => {
+  const day = entry.value;
+  if (day?.companion || day?.reply || day?.summary || day?.publicDiary || (day?.pending === false && day.count)) {
+    return day.companion;
+  }
+  return shownDate.value === today.value ? props.companion : undefined;
+});
 const waiting = computed(() => entry.value?.diaryStatus);
 const diaryWait = computed(() => {
-  if (waiting.value === "waiting_for_reading") return "大肥鱼会等这一天安排的阅读结束，再写日记。";
+  if (waiting.value === "waiting_for_reading") return "等今天安排的阅读结束后，再写日记。";
   if (waiting.value !== "collecting") return "";
   return props.diaryTime
     ? `今天的日记会在北京时间 ${props.diaryTime} 后整理。`
-    : "到了设定的时间，大肥鱼会整理今天的日记。";
+    : "到了设定的时间，伙伴会整理今天的日记。";
 });
 const recordDays = computed(() => {
   const dates = new Set<string>();
@@ -168,9 +175,9 @@ const sections = computed(() => {
   const wait = diaryWait.value;
   return [
     { key: "reader", part: wait ? null : day?.publicDiary,
-      empty: wait || (finished ? "这天她没有特别想分享的事。" : "这一天还没有写给你的日记。") },
+      empty: wait || (finished ? "这天没有特别想分享的事。" : "这一天还没有写给你的日记。") },
     { key: "personal", part: !wait && privateEnabled.value ? day?.privateDiary : null,
-      empty: !privateEnabled.value ? "私人日记已关闭。" : wait || (finished ? "她这天的私人日记留白了。" : "这一天还没有私人日记。") },
+      empty: !privateEnabled.value ? "私人日记已关闭。" : wait || (finished ? "这天的私人日记留白了。" : "这一天还没有私人日记。") },
   ];
 });
 const referenceSources = computed(() => (entry.value?.sources ?? []).filter(source => referencePart.value?.refs.includes(source.bvid)));
@@ -210,7 +217,7 @@ const canWrite = computed(() => {
   <section class="fish-day" :aria-labelledby="id + '-title'" :style="{ '--journal-type-size': articleSize + 'px' }">
     <header class="day-stage">
       <div class="day-stage-content">
-        <h1 :id="id + '-title'">大肥鱼的一天</h1>
+        <h1 :id="id + '-title'">{{ author || "大肥鱼" }}的一天</h1>
         <div class="day-date">
           <time :datetime="shownDate">{{ formatDay(shownDate) }}</time>
           <button type="button" class="pill calendar-launch" aria-haspopup="dialog" :aria-controls="id + '-calendar'" @click="showCalendar">
@@ -222,12 +229,12 @@ const canWrite = computed(() => {
           <p>「{{ coverQuote }}」</p>
         </OsGlass>
       </div>
-      <img class="day-art" :src="cover" width="2172" height="724" alt="大肥鱼坐在书桌后的椅子上，低头在摊开的手记上写字" fetchpriority="high">
+      <img class="day-art" :src="cover" width="2172" height="724" :alt="author ? '蓝发女孩坐在书桌前写日记' : '大肥鱼坐在书桌后的椅子上，低头在摊开的手记上写字'" fetchpriority="high">
     </header>
 
     <div v-if="entry" class="journal-spread">
-      <article class="reading-sheet" aria-label="当天日记与朋友对话">
-        <OsTabs v-model="chapter" place-on-first-layout :items="tabs" label="当天分册" class="reading-tabs">
+      <article class="reading-sheet" :aria-label="author ? '当天日记与分享' : '当天日记与朋友对话'">
+        <OsTabs v-model="chapter" :place-on-first-layout="!author" :items="tabs" label="当天分册" class="reading-tabs">
           <template #rail-end>
             <button type="button" class="pill type-trigger" aria-haspopup="dialog" aria-label="调整正文字号" @click="appearance?.showModal()">字号</button>
           </template>
@@ -265,17 +272,17 @@ const canWrite = computed(() => {
             <div class="reading-content">
               <p v-if="diaryWait" class="day-status" role="status">{{ diaryWait }}</p>
               <template v-else-if="entry?.reply">
-                <section class="dialogue-turn">
+                <section v-if="!author" class="dialogue-turn">
                   <h3>爱莉希雅</h3>
                   <p class="journal-prose">{{ entry.question }}</p>
                 </section>
                 <section class="dialogue-turn">
-                  <h3>大肥鱼</h3>
+                  <h3>{{ author || "大肥鱼" }}</h3>
                   <p class="journal-prose">{{ entry.reply.text }}</p>
                 </section>
-                <button class="text-action" type="button" aria-haspopup="dialog" @click="showSources(entry.reply)">查看对话来源</button>
+                <button class="text-action" type="button" aria-haspopup="dialog" @click="showSources(entry.reply)">{{ author ? "查看视频来源" : "查看对话来源" }}</button>
               </template>
-              <p v-else class="day-status">{{ entry?.count && entry.pending === false ? "这天大肥鱼没有留下公开答话。" : "这一天还没有基于公开阅读的对话。" }}</p>
+              <p v-else class="day-status">{{ author ? "这一天还没有可分享的视频。" : entry?.count && entry.pending === false ? "这天大肥鱼没有留下公开答话。" : "这一天还没有基于公开阅读的对话。" }}</p>
             </div>
           </template>
         </OsTabs>
@@ -316,7 +323,7 @@ const canWrite = computed(() => {
         <ActionButton glass class="self-start" :action="() => read()">重新读取日记</ActionButton>
       </template>
       <template v-else-if="biliIdle">
-        <p>登录哔哩哔哩后，可以查看大肥鱼的阅读日记。</p>
+        <p>登录哔哩哔哩后，可以查看{{ companion || "大肥鱼" }}的阅读日记。</p>
         <ActionButton glass class="self-start" :action="() => emit('login')">前往账号登录</ActionButton>
       </template>
       <p v-else role="status">正在读取这一天的日记…</p>
@@ -429,6 +436,7 @@ const canWrite = computed(() => {
 }
 .day-stage-content { position: relative; min-width: 0; max-width: 55%; }
 .day-stage h1 {
+  overflow-wrap: anywhere;
   font-size: clamp(44px, 5.5vw, 72px);
   line-height: 1.14;
   font-weight: 720;

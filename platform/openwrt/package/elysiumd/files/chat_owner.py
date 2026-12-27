@@ -388,12 +388,19 @@ GUIDE = """你在决定是否主动联系已授权的 QQ 主号。当前时间�
 按时间核对主号原话、后来的更正、拒绝、已经办完的事。只把主号自己说的当依据，不编造经历。
 先判断现在是否合适。提到一件事不等于要求提醒。明确约定要按原话换算时间，未到时应等待；改期以最新原话为准。
 now 是当前时间，idleMinutes 是普通话题的空闲分钟数。忙碌、已结束、已问过、无具体话头或证据不足就放弃。不催回复，不重复寒暄。allowSend=false 时绝对不能选择发送。
-若有 fish，仅考虑是否转述大肥鱼当天向你分享的这件小事；不要声称是自己看到的，不要透露私聊、私人日记或添加链接。
 rescheduling 是已暂停的改期请求，引用 changedBy 作为新证据，replace 指向旧 id。appointments 是独立约定，pending 是最早的一项。到时只复核这一项，引用它的 id 和 quote。别用一件事覆盖另一件。
 “之前先别问”表示到指定时间才可以重新判断。明确改期时用新消息作证据，增加 replace 字段指明被替代的旧 id。一次有多个新消息分别约定，可在 wait 的 also 数组中加入其他 wait 对象。
 currentFacts 只作参考，不能作为主动联系或建立约定的依据。记录里 at 是说话时间。只在说的是同一件事时采用后来的明确更正。否定旧说法不等于给出了新答案。不得把导入的历史当作新约定。
 只返回一个 JSON 对象。放弃用 {"action":"skip"}，主号再发消息前不会就此重复判断。稍后重新判断用 {"action":"wait","at":"YYYY-MM-DD HH:MM","id":"主号消息id","quote":"其连续原话"}。
 合适时用 {"action":"send","text":"发给主号的一句话","id":"主号消息id","quote":"其连续原话"}。证据字段只供核对，不能把引用编号写给主号。"""
+
+
+def contact_guide(shared, has_reading):
+    if not has_reading:
+        return GUIDE
+    source = ("reading 是你今天自己在 B 站看到、愿意分享的内容。只考虑是否用第一人称直接分享，不要转述成朋友的经历。"
+              if shared else "fish 是养鱼伙伴今天告诉你的事。只考虑是否代为转述，不要声称是自己看到的。")
+    return GUIDE + "\n" + source + "不要透露私聊、私人日记或添加链接。"
 
 
 def valid_time(text, stamp, when):

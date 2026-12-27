@@ -333,15 +333,12 @@ pub(super) fn route(value: Value, source: RuntimeSource) -> Result<Value, Fault>
     {
         use serde_json::json;
         let mut request = json!(&op);
-        let needs_model = matches!(op, Operation::Run { .. } | Operation::Draft { .. });
-        if matches!(op, Operation::Diaryrun { .. }) {
+        if matches!(op, Operation::Run { .. } | Operation::Draft { .. } | Operation::Diaryrun { .. }) {
+            apply_reading_config(&mut request, &reading_config(source)?);
             // Empty and already-written days can be handled without a model.
-            request["model"] = json!(load_model(source)?);
-        } else if needs_model {
-            let Some(model) = load_model(source)? else {
+            if request["model"].is_null() && !matches!(op, Operation::Diaryrun { .. }) {
                 return Ok(json!({"status":"error","error":"model_required"}));
-            };
-            request["model"] = model;
+            }
         }
         projection::reply(&op, exchange(request)?)
     }
@@ -350,11 +347,20 @@ pub(super) fn route(value: Value, source: RuntimeSource) -> Result<Value, Fault>
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn load_model(source: RuntimeSource) -> Result<Option<Value>, Fault> {
+fn reading_config(source: RuntimeSource) -> Result<super::Settings, Fault> {
     super::Store::open(source)
-        .and_then(|store| store.load())
-        .map(|cfg| saved_model(&cfg))
+        .and_then(|store| store.load_settings())
         .map_err(super::storage)
+}
+
+// Bind both to the same settings snapshot, after parsing the untrusted operation.
+// Never send contacts, QQ rules or conversation history to the reading daemon.
+#[cfg(any(target_os = "linux", test))]
+fn apply_reading_config(request: &mut Value, cfg: &super::Settings) {
+    request["model"] = serde_json::json!(saved_model(cfg));
+    if cfg.persona.shared() {
+        request["companion"] = serde_json::json!(cfg.persona);
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -396,7 +402,7 @@ pub(in crate::server) fn start_schedule(source: RuntimeSource) -> std::io::Resul
         .name("bilibili-schedule".into())
         .spawn(move || {
             loop {
-                let _ = schedule_tick(exchange, || load_model(source));
+                let _ = schedule_tick(exchange, || reading_config(source));
                 std::thread::sleep(std::time::Duration::from_secs(15));
             }
         })?;
@@ -406,7 +412,7 @@ pub(in crate::server) fn start_schedule(source: RuntimeSource) -> std::io::Resul
 #[cfg(any(target_os = "linux", test))]
 fn schedule_tick(
     mut send: impl FnMut(Value) -> Result<Value, Fault>,
-    model: impl FnOnce() -> Result<Option<Value>, Fault>,
+    config: impl FnOnce() -> Result<super::Settings, Fault>,
 ) -> Result<(), Fault> {
     #[derive(Deserialize)]
     #[serde(
@@ -425,9 +431,9 @@ fn schedule_tick(
         if !qq_id(&uid) || !valid_id(&request_id) {
             return Err(unavailable());
         }
-        send(
-            serde_json::json!({"op":"tick", "uid":uid, "requestId":request_id, "model":model()?}),
-        )?;
+        let mut request = serde_json::json!({"op":"tick", "uid":uid, "requestId":request_id});
+        apply_reading_config(&mut request, &config()?);
+        send(request)?;
     }
     Ok(())
 }
@@ -857,6 +863,7 @@ mod projection {
     }
 
     const QUESTION: &str = "大肥鱼，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。";
+    const SHARED_QUESTION: &str = "今天在 B 站看到了什么，最想和我分享哪件事？";
     const MAX_DAILY_SOURCES: usize = 36;
 
     #[derive(Deserialize, Serialize)]
@@ -893,12 +900,17 @@ mod projection {
         public_diary: Option<Passage>,
         reply: Option<Passage>,
         question: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        companion: Option<String>,
     }
 
     impl Day {
         fn valid(&self) -> bool {
             valid_date(&self.date)
-                && self.question == QUESTION
+                && match &self.companion {
+                    Some(name) => self.question == SHARED_QUESTION && valid_text(name, 80),
+                    None => self.question == QUESTION,
+                }
                 && self.count <= MAX_DAILY_SOURCES
                 && self.sources.len() == self.count
                 && self.sources.iter().enumerate().all(|(i, s)| {
@@ -1425,13 +1437,52 @@ mod tests {
     }
 
     #[test]
+    fn the_scheduler_and_manual_runs_take_the_shared_persona_only_from_settings() {
+        let mut cfg = super::super::settings::defaults();
+        assert!(!cfg.persona.shared());
+        cfg.model.model = "fixture".into();
+        cfg.api_key = "fixture-key".into();
+        cfg.contacts.friends = "202202".into();
+        cfg.rules.instructions = "QQ_ONLY".into();
+        cfg.persona.mode = super::super::settings::PersonaMode::Shared;
+        cfg.persona.name = "小禾".into();
+        cfg.persona.summary = "树".repeat(8000);
+        assert!(cfg.persona.valid());
+        let saved = serde_json::to_vec(&cfg).unwrap();
+        let reopened: super::super::Settings = serde_json::from_slice(&saved).unwrap();
+        let mut run = json!({"op":"run","uid":"12","requestId":ID});
+        apply_reading_config(&mut run, &reopened);
+        assert_eq!(run["companion"], reopened.worker_config()["persona"]);
+        assert!(!run.to_string().contains("QQ_ONLY"));
+        assert!(!run.to_string().contains("202202"));
+        let injected = json!({"op":"run","uid":"12","requestId":ID,"companion":run["companion"]});
+        assert!(!operation(injected));
+        schedule_tick(
+            |request| {
+                if request["op"] == "due" {
+                    return Ok(json!({"status":"due","uid":"12","requestId":ID}));
+                }
+                assert_eq!(request["companion"], run["companion"]);
+                Ok(json!({"status":"started"}))
+            },
+            || Ok(reopened),
+        ).unwrap();
+        assert!(serde_json::from_value::<super::super::Persona>(json!({
+            "mode":"other","name":"x","summary":"","voice":"","boundaries":""
+        })).is_err());
+    }
+
+    #[test]
     fn only_the_background_clock_can_request_a_due_slot_or_supply_a_model() {
         for op in ["due", "tick"] {
             assert!(!operation(json!({"op":op})));
         }
         let mut sent = vec![];
         let due = json!({"status":"due","uid":"12","requestId":ID});
-        let model = json!({"model":"fixture","apiKey":"example"});
+        let mut cfg = super::super::settings::defaults();
+        cfg.model.model = "fixture".into();
+        cfg.api_key = "example".into();
+        let model = saved_model(&cfg).unwrap();
         schedule_tick(
             |request| {
                 sent.push(request);
@@ -1441,7 +1492,7 @@ mod tests {
                     json!({"status":"started"})
                 })
             },
-            || Ok(Some(model.clone())),
+            || Ok(cfg),
         )
         .unwrap();
         assert_eq!(
@@ -1472,7 +1523,7 @@ mod tests {
                 assert_eq!(request.get("model"), Some(&Value::Null));
                 Ok(json!({"status":"model_required"}))
             },
-            || Ok(None),
+            || Ok(super::super::settings::defaults()),
         )
         .unwrap();
         assert_eq!(count, 2);

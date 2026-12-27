@@ -18,7 +18,7 @@ import { actionIssue, actionKinds, actionLabels, publicationLabels, biliFishGate
   type FishSchedule, type FishSettings } from "../services/chatBiliFish";
 import { interfaceLocale, interfaceTimeZone } from "../services/interfacePreferences";
 
-const props = defineProps<{ view: "diary" | "settings"; csrfToken?: string | null; focusBvid?: string }>();
+const props = defineProps<{ view: "diary" | "settings"; csrfToken?: string | null; focusBvid?: string; companion?: string }>();
 const emit = defineEmits<{ account: []; models: [] }>();
 // Mount each view on first use and retain the journal location and form drafts when switching.
 const visited = reactive({ diary: false, settings: false });
@@ -349,7 +349,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
 
 <template>
   <div v-if="visited.diary" v-show="props.view === 'diary'" class="fish-diary">
-    <ChatBiliDay :key="current?.uid" :account="current" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
+    <ChatBiliDay :key="current?.uid" :account="current" :companion="companion" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
       :csrf-token="props.csrfToken" :disabled="taskPending" :retry-date="retryDiary" :notice="diaryNotice" @login="emit('account')"
       @write="writeDiary" @settled="settleDiary" @refresh-account="refresh" />
   </div>
@@ -394,7 +394,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
             <label class="field">自定义兴趣（每行一项）<textarea v-model="custom" rows="3" :disabled="locked"></textarea></label>
             <label class="field">排除词（每行一项）<textarea v-model="excluded" rows="3" :disabled="locked"></textarea></label>
           </div>
-          <label><input v-model="thoughts" type="checkbox" :disabled="locked"> 保存她自己的日记和私人想法</label>
+          <label><input v-model="thoughts" type="checkbox" :disabled="locked"> 保存私人日记和观看感想</label>
           <p v-if="validation" role="alert">{{ validation }}</p>
           <p v-else-if="edited" role="status">有未保存的修改</p>
           <p v-else-if="notice" role="status">{{ notice }}</p>
@@ -462,7 +462,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
           <legend>公开发表</legend>
           <label><input type="checkbox" v-model="actions.publishDanmaku"> 主动发弹幕</label>
           <label><input type="checkbox" v-model="actions.publishComment"> 主动发评论</label>
-          <p>开启后，大肥鱼会用当前 B 站账号，自行决定哪些片段值得发弹幕、哪些视频值得留言。</p>
+          <p>开启后，{{ companion || "大肥鱼" }}会用当前 B 站账号，自行决定哪些片段值得发弹幕、哪些视频值得留言。</p>
         </fieldset>
         <fieldset class="fish-interests" :disabled="sending">
           <legend>本地草稿</legend>
@@ -480,7 +480,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
         <ActionButton glass class="self-start" :disabled="sending || !actionsEdited || !!actionValidation" :action="saveActions">保存互动设置</ActionButton>
       </OsGlass>
       <OsGlass v-if="current" class="card form-stack fish-relay">
-        <ChatBiliRelay :key="current.uid" :uid="current.uid" :csrf-token="props.csrfToken"
+        <ChatBiliRelay :key="current.uid" :uid="current.uid" :csrf-token="props.csrfToken" :companion="companion"
           :refresh-key="[current.quota?.date, current.job.status, current.job.requestId].join('/')" />
       </OsGlass>
     </div>

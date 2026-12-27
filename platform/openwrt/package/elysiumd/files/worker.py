@@ -699,6 +699,9 @@ class History:
 def prompt(config, user_text, context):
     persona = config["persona"]
     sections = [persona.get(key, "") for key in ("name", "summary", "voice", "boundaries")]
+    if persona.get("mode") == "shared":
+        sections.append("你是在 QQ 聊天和在 B 站看视频的同一个伙伴。可以接着聊自己已分享的观看感想，"
+                        "只根据当前提供的记录谈经历，不编造观看细节或泄露私人日记。")
     sections.append(config["rules"].get("instructions", ""))
     system = "\n\n".join(text for text in sections if text.strip())
     return ([{"role": "system", "content": system}] if system else []) + context + [
@@ -1801,13 +1804,15 @@ class Worker:
             return {"action":"skip"}
         material = {"history":history, "allowSend":allowed, "event":"main-contact",
                     "now":owner.local(time.time()), "idleMinutes":b.get("proactiveMinutes",30)}
+        shared = config["persona"].get("mode") == "shared"
         if discovery is not None:
-            material["fish"] = discovery
+            material["reading" if shared else "fish"] = discovery
+        guide = owner.contact_guide(shared, discovery is not None)
         messages = prompt(config,json.dumps(material, ensure_ascii=False),[])
         if messages[0]["role"] == "system":
-            messages[0]["content"] += "\n\n" + owner.GUIDE
+            messages[0]["content"] += "\n\n" + guide
         else:
-            messages.insert(0,{"role":"system","content":owner.GUIDE})
+            messages.insert(0,{"role":"system","content":guide})
         model = dict(config["model"],_reasoning=b.get("reasoning","provider"),_reviewMaterial=material)
         # No website, image or cross-conversation tools for unattended decisions.
         try:
@@ -1861,7 +1866,8 @@ class Worker:
         stamp = self.contact_stamp(account,target)
         current = lambda: self.fish_available(account,target,stamp,day)
         later = {"action":"wait","at":int(time.time())+900}
-        if not current() or self.reviewing_fish:
+        if (not current() or self.reviewing_fish
+                or data.get("mode", "separate") != self.config["persona"].get("mode", "separate")):
             return later
         self.reviewing_fish = True
         self.fish_ticket = None
