@@ -30,12 +30,12 @@ pub(super) struct Coordinator {
 
 impl Coordinator {
     pub(super) fn reconcile(&mut self, store: &Store, session: &dyn Session) -> Result<(), Fault> {
-        let preference = store.reply_preference().map_err(storage)?;
-        let live = match session.reply_status("reply-status", json!({})) {
+        let preference = store.reply_preference().map_err(storage);
+        let mut live = match session.reply_status("reply-status", json!({"includeContactsReady":true})) {
             Err(Fault::Action(422, code, _)) if code == "unknown_action" => {
                 // An upgrade can briefly pair a new gateway with a running old worker.
                 // Sample that worker once for migration. Its enable action is never used.
-                if matches!(preference, ReplyPreference::Enabled { .. }) || self.sampled_legacy {
+                if matches!(preference, Ok(ReplyPreference::Enabled { .. }) | Err(_)) || self.sampled_legacy {
                     return Ok(());
                 }
                 let snapshot = session.reply_status("state", json!({}))?;
@@ -47,15 +47,26 @@ impl Coordinator {
             }
             result => result?,
         };
-        if preference == ReplyPreference::Paused {
-            // A daemon restart can occur after the durable pause and before the worker call.
-            if live.enabled && let Err(error) = session.call("pause", json!({})) {
-                self.sampled_legacy = false;
-                return Err(error);
-            }
-            return Ok(());
+        // A durable pause must take effect even if loading the inbox settings fails.
+        if matches!(preference, Ok(ReplyPreference::Paused)) && live.enabled
+            && let Err(error) = session.call("pause", json!({})) {
+            self.sampled_legacy = false;
+            return Err(error);
         }
-        if live.qq.phase != "online" || !qq_id(&live.qq.account_id) {
+        // Restore the inbox without sending model credentials, enabling replies,
+        // or confirming expired grants. Settings writes share the transaction gate.
+        if live.contacts_ready == Some(false) && live.qq.phase == "online" && qq_id(&live.qq.account_id) {
+            let contacts = store.load_settings().map_err(storage)?.contacts;
+            if contacts.account_id != live.qq.account_id || !contacts.valid() {
+                return Ok(());
+            }
+            live = session.reply_status("restore-contacts", json!({"contacts":contacts}))?;
+            if live.contacts_ready != Some(true) || live.qq.account_id != contacts.account_id {
+                return Ok(());
+            }
+        }
+        let preference = preference?;
+        if preference == ReplyPreference::Paused || live.qq.phase != "online" || !qq_id(&live.qq.account_id) {
             return Ok(());
         }
         let account = &live.qq.account_id;
@@ -89,9 +100,11 @@ pub(in crate::server) fn start(source: RuntimeSource) -> io::Result<()> {
         let session = Managed(source);
         let mut delay = 2;
         loop {
-            let mut exchange = || {
+            let mut exchange = || -> Result<(), Fault> {
                 if !std::path::Path::new("/var/run/elysium-chat/control.sock").exists() {
-                    return Err(Fault::Absent);
+                    // An intentionally stopped QQ service is normal. Keep polling at
+                    // the regular interval so a later startup need not wait a minute.
+                    return Ok(());
                 }
                 if let Some(_guard) = TRANSACTION.poll()? {
                     let store = Store::open(source).map_err(storage)?;

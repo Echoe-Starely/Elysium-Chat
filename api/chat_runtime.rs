@@ -28,6 +28,8 @@ pub(super) struct ReplyStatus {
     pub connected: Option<bool>,
     #[serde(default)]
     pub restore_eligible: bool,
+    // Older workers do not support restoring inbox grants separately.
+    pub contacts_ready: Option<bool>,
     pub qq: ReplyIdentity,
 }
 #[derive(Deserialize, Serialize)]

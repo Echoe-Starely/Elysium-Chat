@@ -449,7 +449,7 @@ impl Store {
         cfg.reply_preference = self.reply_preference()?;
         Ok(cfg)
     }
-    fn load_settings(&self) -> io::Result<Settings> {
+    pub(super) fn load_settings(&self) -> io::Result<Settings> {
         match self {
             Self::Preview => Ok(PREVIEW
                 .get_or_init(|| Mutex::new(defaults()))

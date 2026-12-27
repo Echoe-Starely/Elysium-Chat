@@ -210,12 +210,16 @@ fn native_gateway_worker_exchange() {
     );
     let assert_prompt = |prompt: &Value, instructions: &str, message: &str| {
         let messages = prompt.as_array().unwrap();
-        assert_eq!(messages.len(), 3);
+        assert_eq!(messages.len(), 4);
         assert_eq!(messages[0], json!({"role":"system","content":format!("清风\n\n按我写的语气\n\n{instructions}")}));
         assert_eq!(messages[1]["role"], "user");
         let clock: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         assert_eq!(clock["source"], "Elysium OS 系统时钟");
-        assert_eq!(messages[2], json!({"role":"user","content":message}));
+        assert_eq!(messages[2]["role"], "user");
+        let hint: Value = serde_json::from_str(messages[2]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(hint["type"], "qq_reply_style");
+        assert!(!hint["guidance"].as_str().unwrap().contains(message));
+        assert_eq!(messages[3], json!({"role":"user","content":message}));
     };
     assert_prompt(&recorded["prompt"], "只用我保存的指引", "收到的消息 42");
     let observed = poll(&session, source, &store, "state", true).unwrap();
@@ -352,11 +356,13 @@ mod reply_persistence {
 
     struct Worker {
         account: Cell<&'static str>, online: Cell<bool>, running: Cell<bool>,
+        contacts_ready: Cell<Option<bool>>,
         eligible: Cell<bool>, legacy: Cell<bool>, absent: Cell<bool>, requests: RefCell<Vec<String>>,
     }
     impl Worker {
         fn new() -> Self {
             Self { account: Cell::new("123"), online: Cell::new(true), running: Cell::new(false),
+                contacts_ready: Cell::new(Some(false)),
                 eligible: Cell::new(true), legacy: Cell::new(false), absent: Cell::new(false),
                 requests: RefCell::default() }
         }
@@ -387,17 +393,25 @@ mod reply_persistence {
                 return Err(fail(422, "unknown_action", "legacy"));
             }
             match action {
+                "restore-contacts" => {
+                    assert!(self.online.get() && !self.running.get() && !self.legacy.get());
+                    assert_eq!(self.contacts_ready.get(), Some(false));
+                    assert_eq!(data, json!({"contacts":{"accountId":"123","friends":"456","groups":""}}));
+                    self.contacts_ready.set(Some(true));
+                }
                 "restore-enabled" => {
                     assert!(!self.legacy.get() && self.eligible.get() && !self.running.get());
                     assert_eq!(data["accountId"], self.account.get());
                     assert_eq!(data["config"]["contacts"]["accountId"], self.account.get());
                     self.running.set(true);
                 }
-                "reply-status" | "state" => assert_eq!(data, json!({})),
+                "reply-status" => assert_eq!(data, json!({"includeContactsReady":true})),
+                "state" => assert_eq!(data, json!({})),
                 _ => panic!("unexpected probe {action}"),
             }
             Ok(serde_json::from_value(json!({
                 "enabled":self.running.get(), "restoreEligible":self.eligible.get(), "connected":self.online.get(),
+                "contactsReady":if self.legacy.get() { None } else { self.contacts_ready.get() },
                 "qq":{"phase":if self.online.get() {"online"} else {"offline"}, "accountId":self.account.get()},
             })).unwrap())
         }
@@ -411,6 +425,52 @@ mod reply_persistence {
         cfg.rules.trigger = "always".into();
         cfg.rules.private_replies = true;
         cfg
+    }
+
+    #[test]
+    fn inbox_needs_only_valid_grants_for_the_online_account() {
+        if unsafe { libc::geteuid() } != 0 { return; }
+        let location = Temp::new("inbox");
+        let store = location.open();
+        let mut cfg = config();
+        cfg.verified = false;
+        cfg.model.model.clear();
+        cfg.rules.trigger = "manual".into();
+        cfg.rules.private_replies = false;
+        let mut coordinator = reply_restore::Coordinator::default();
+        for preference in [ReplyPreference::Unset, ReplyPreference::Paused,
+                           ReplyPreference::Enabled { account_id: "123".into() }] {
+            if preference != ReplyPreference::Unset {
+                store.set_reply_preference(&preference).unwrap();
+            }
+            let worker = Worker::new();
+            worker.eligible.set(false);
+            cfg.contacts.friends = "invalid".into();
+            store.save(&cfg).unwrap();
+            coordinator.reconcile(&store, &worker).unwrap();
+            cfg.contacts.friends = "456".into();
+            store.save(&cfg).unwrap();
+            worker.online.set(false);
+            coordinator.reconcile(&store, &worker).unwrap();
+            worker.online.set(true);
+            worker.account.set("999");
+            coordinator.reconcile(&store, &worker).unwrap();
+            worker.account.set("123");
+            worker.contacts_ready.set(None); // 1.0.4 worker
+            coordinator.reconcile(&store, &worker).unwrap();
+            assert_eq!(worker.count("restore-contacts"), 0);
+            worker.contacts_ready.set(Some(false));
+            coordinator.reconcile(&store, &worker).unwrap();
+            coordinator.reconcile(&store, &worker).unwrap();
+            assert_eq!(worker.count("restore-contacts"), 1);
+            assert_eq!(worker.count("restore-enabled") + worker.count("enable") + worker.count("pause"), 0);
+            assert_eq!(store.reply_preference().unwrap(), preference);
+        }
+        fs::write(location.0.join("reply-preference.json"), b"invalid").unwrap();
+        let worker = Worker::new();
+        assert!(coordinator.reconcile(&store, &worker).is_err());
+        assert_eq!(worker.count("restore-contacts"), 1);
+        assert!(!worker.running.get());
     }
 
     #[test]
@@ -441,6 +501,7 @@ mod reply_persistence {
         restarted.account.set("123");
         restarted.eligible.set(false);
         coordinator.reconcile(&store,&restarted).unwrap();
+        assert_eq!(restarted.count("restore-contacts"), 1);
         restarted.eligible.set(true);
         let mut saved = store.load().unwrap();
         saved.verified = false; store.save(&saved).unwrap();
@@ -452,6 +513,7 @@ mod reply_persistence {
         coordinator.reconcile(&store,&restarted).unwrap();
         coordinator.reconcile(&store,&restarted).unwrap();
         assert_eq!(restarted.count("restore-enabled"), 1);
+        assert_eq!(restarted.count("restore-contacts"), 1);
         assert_eq!(restarted.count("enable") + restarted.count("state"), 0);
         restarted.absent.set(true);
         let paused = act("pause",json!({}),RuntimeSource::Openwrt,&store,&restarted,store.load().unwrap()).unwrap();

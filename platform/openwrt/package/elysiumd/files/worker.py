@@ -984,6 +984,9 @@ class Worker:
         self.last_account = history.last_account()
         self.sync_lock = asyncio.Lock()
         self.inbox_started = int(time.time())
+        self.inbox_pending = []
+        self.inbox_bytes = 0
+        self.inbox_timeout = None
         self.recovery = None
         self.recovery_attempts = {}
         self.prefetching = set()
@@ -1079,7 +1082,14 @@ class Worker:
         return dict(enabled=bool(self.config), restoreEligible=bool(online and not blocked),
                     qq=dict(phase="online" if online else "offline", accountId=self.account if online else ""))
 
+    def inbox_status(self):
+        status = self.reply_status()
+        status["contactsReady"] = bool(self.bound and self.bound == status["qq"]["accountId"])
+        return status
+
     def disconnect(self):
+        self.finish_inbox_startup()
+        self.inbox_pending = []
         if self.account:
             if self.website is not None:
                 if self.website.bili is not None:
@@ -1090,7 +1100,19 @@ class Worker:
             self.login = None
         self.account, self.name, self.directory = "", "", {}
 
-    def permissions(self, contacts):
+    def finish_inbox_startup(self, restore=False):
+        pending, self.inbox_pending = self.inbox_pending, None
+        self.inbox_bytes = 0
+        if self.inbox_timeout:
+            self.inbox_timeout.cancel()
+            self.inbox_timeout = None
+        if restore and self.account and self.bound == self.account:
+            for raw in pending or ():
+                # Recheck the logged-in account, roster, scope and revocations through
+                # the ordinary event path. Startup events never trigger late replies.
+                self.live_event(json.loads(raw), allow_reply=False)
+
+    def permissions(self, contacts, *, restore=False):
         bound = qqid(contacts.get("accountId"))
         allowed = set()
         for kind, field in (("group", "groups"), ("private", "friends")):
@@ -1119,6 +1141,8 @@ class Worker:
             self.bound, self.allowed = bound, allowed
             if self.login and self.login.get("phase")=="online":
                 self.social.departed(self.account, allowed-self.directory.keys())
+        if not restore or not self.bound or (self.login or {}).get("phase") == "online":
+            self.finish_inbox_startup(restore)
 
     def authorized(self, kind, target):
         return (self.bound == self.account and bool(self.account) and (kind, target) in self.allowed
@@ -1161,6 +1185,8 @@ class Worker:
             self.social.departed(account,(self.directory.keys() | self.allowed) - directory.keys())
             self.directory = directory
             self.login = dict(phase="online", message="QQ 已登录。")
+            if self.bound:
+                self.finish_inbox_startup(restore=True)
 
     async def reconcile_private(self, target):
         if not self.authorized("private", target):
@@ -1267,9 +1293,23 @@ class Worker:
                 delay = 5
             await asyncio.sleep(delay)
 
-    def live_event(self, value):
+    def live_event(self, value, *, allow_reply=True):
         try:
-            self.event(value)
+            # OneBot can deliver messages before the first grant sync, including
+            # during roster lookup. Keep only a bounded, short-lived in-memory queue.
+            account = self.account or self.last_account
+            if (self.inbox_pending is not None and account and value.get("post_type") == "message"
+                    and value.get("message_type") in ("private", "group")
+                    and qqid(value.get("self_id")) == account and (not self.bound or self.bound == account)):
+                if self.inbox_timeout is None:
+                    self.inbox_timeout = asyncio.get_running_loop().call_later(60, self.finish_inbox_startup)
+                if len(self.inbox_pending) < 128 and self.inbox_bytes < WS_LIMIT:
+                    raw = encode(value)
+                    if self.inbox_bytes + len(raw) <= WS_LIMIT:
+                        self.inbox_pending.append(raw)
+                        self.inbox_bytes += len(raw)
+                return
+            self.event(value, allow_reply=allow_reply)
         except Exception as exc:
             self.log(f"QQ 实时收件处理失败（{type(exc).__name__}），已跳过本条事件。", "error")
 
@@ -2238,7 +2278,21 @@ class Worker:
             except fish.FishError as exc:
                 raise Failure(exc.status, "bili_activity", exc.message) from None
         if name == "reply-status":
-            return self.reply_status()
+            return self.inbox_status() if data.get("includeContactsReady") is True else self.reply_status()
+        if name == "restore-contacts":
+            # Cold-start only. Never treat a background retry as a user reauthorization.
+            contacts = data["contacts"]
+            account = qqid(contacts.get("accountId"))
+            status = self.inbox_status()
+            if (not account or status["qq"]["accountId"] != account or status["contactsReady"]
+                    or status["enabled"]):
+                return status
+            revision = self.revision
+            if ((await self.identity())[0] != account or self.account != account
+                    or revision != self.revision):
+                return self.inbox_status()
+            self.permissions(contacts, restore=True)
+            return self.inbox_status()
         if name == "website":
             if data.get("platform") != "bilibili":
                 raise Failure(422, "unknown_action", "不支持的站点操作。")
@@ -2262,7 +2316,7 @@ class Worker:
         if name == "social":
             return await self.social.action(data)
         if "contacts" in data and name not in ("media", "recover", "restore-enabled"):
-            self.permissions(data["contacts"])
+            self.permissions(data["contacts"], restore=name in ("state", "refresh") and not data.get("confirmedGrants"))
             policy = data.get("ownerPolicy")
             if isinstance(policy,dict) and self.bound and self.bound == policy.get("accountId"):
                 # A settings save while paused can revoke storage, never grant it.
