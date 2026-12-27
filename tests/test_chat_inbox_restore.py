@@ -109,8 +109,20 @@ class InboxRestore(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual(await self.worker.action("reading-topics", peer), ["天文", "黑洞"])
         owner.record(db, "123", "456", "new", "incoming", now, "我对黑洞不感兴趣了。", "")
         self.assertEqual(await self.worker.action("reading-topics", peer), ["天文"])
+        for i in range(owner.MAX_MESSAGES):
+            owner.record(db, "123", "456", "later"+str(i), "incoming", now, "普通消息", "")
+        self.assertEqual(await self.worker.action("reading-topics", peer), ["天文"])
         owner.forget(db, "123", "456")
         self.assertEqual(await self.worker.action("reading-topics", peer), [])
+
+    async def test_private_names_and_addresses_are_not_search_terms(self):
+        peer = self.shared()
+        now = int(time.time())
+        for i, text in enumerate(["我喜欢天文", "我喜欢王小明", "我喜欢沿河路十八号", "我喜欢工号A132",
+                                  "我喜欢看工号A132的视频", "我喜欢《星际穿越》", "我喜欢看榫卯工艺的视频",
+                                  "我喜欢摄影", "我不喜欢摄影了，以后不要再给我推荐"]):
+            owner.record(self.worker.history.db, "123", "456", str(i), "incoming", now, text, "")
+        self.assertEqual(await self.worker.action("reading-topics", peer), ["榫卯工艺", "星际穿越", "天文"])
 
     async def test_live_recall_only_for_current_owner_pending_request_and_date(self):
         import datetime

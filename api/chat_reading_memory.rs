@@ -47,6 +47,10 @@ impl Owner {
     }
 }
 
+pub(super) fn matches_owner(cfg: &Settings, scope: &str) -> bool {
+    Owner::from_settings(cfg).is_some_and(|owner| owner.scope() == scope)
+}
+
 fn valid_topic(s: &str) -> bool {
     valid_text(s, 16)
         && s.trim() == s

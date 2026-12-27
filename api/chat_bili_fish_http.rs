@@ -958,17 +958,23 @@ mod projection {
         if value["status"] == "idle" {
             return Ok(json!({"status":"idle"}));
         }
-        let scope = value["scope"].as_str().ok_or_else(unavailable)?;
-        if value["status"] != "ready"
-            || scope.len() != 64
-            || !scope
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        {
+        let scope = |key: &str| {
+            value[key].as_str().filter(|s| {
+                s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }).ok_or_else(unavailable)
+        };
+        if value["status"] != "ready" {
             return Err(unavailable());
         }
         let mut reply = json!(read_day(&value)?);
-        reply["scope"] = json!(scope);
+        reply["scope"] = json!(scope("scope")?);
+        // This binding is only for the internal relay, never the console diary.
+        if value.get("readingScope").is_some() {
+            if reply.get("companion").is_none() {
+                return Err(unavailable());
+            }
+            reply["readingScope"] = json!(scope("readingScope")?);
+        }
         reply["status"] = json!("ready");
         Ok(reply)
     }
@@ -1267,6 +1273,14 @@ mod tests {
         }
         assert!(!public.to_string().contains("仅自己可见"));
         assert!(!public.to_string().contains("hidden"));
+        let mut bound = sample.clone();
+        bound["readingScope"] = json!("c".repeat(64));
+        assert!(projection::public_reply(bound.clone()).is_err());
+        bound["companion"] = json!("小禾");
+        bound["question"] = json!("今天在 B 站看到了什么，最想和我分享哪件事？");
+        assert_eq!(projection::public_reply(bound.clone()).unwrap()["readingScope"], bound["readingScope"]);
+        bound["readingScope"] = json!("bad");
+        assert!(projection::public_reply(bound).is_err());
         let mut full = sample.clone();
         for entries in [36, 37] {
             full["sources"] = json!((0..entries).map(|i| {

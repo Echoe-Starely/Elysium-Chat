@@ -73,6 +73,7 @@ struct Edition {
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes.as_ref()))
 }
+#[cfg(any(target_os = "linux", test))]
 impl Edition {
     fn from_public(public: &Value, cfg: &Settings) -> Result<Self, Fault> {
         let get = |k: &str| public[k].as_str().ok_or_else(Fault::service);
@@ -88,7 +89,11 @@ impl Edition {
         let day = get("date")?;
         let question = get("question")?;
         let author = public["companion"].as_str();
-        let same_author = author == cfg.persona.shared().then(|| cfg.persona.name.trim());
+        let binding = public.get("readingScope");
+        let same_author = author == cfg.persona.shared().then(|| cfg.persona.name.trim())
+            && binding.is_none_or(|s| {
+                s.as_str().is_some_and(|scope| super::reading_memory::matches_owner(cfg, scope))
+            });
         let reply = &public["reply"];
         let (answer, links) = if reply.is_null() {
             ("", Vec::new())
@@ -120,7 +125,7 @@ impl Edition {
                 scope,
                 day,
                 question,
-                author,
+                binding.map_or_else(|| json!(author), |s| json!([author, s])),
                 answer,
                 links,
                 cfg.persona,
@@ -172,7 +177,7 @@ impl Ledger {
         let phase = self.phase(d, to);
         let visible = if matches!(phase, "sent" | "unconfirmed") {
             &self.dispatch_text
-        } else if self.draft_key == d.key {
+        } else if phase == "draft" {
             &self.text
         } else {
             ""
@@ -348,7 +353,7 @@ mod native {
                 return Ok(());
             }
             let mut ledger = read(&store, &day.scope)?;
-            if !ledger.due(&day, &recipient(&updated), evening, now) {
+            if !ledger.due(&latest, &recipient(&updated), evening, now) {
                 return Ok(());
             }
             match result {
@@ -397,7 +402,7 @@ mod native {
         if day.key != latest.key
             || today != day.day
             || !ledger.enabled(&to)
-            || !ledger.due(&day, &to, evening, now)
+            || !ledger.due(&latest, &to, evening, now)
             || cfg.rules.memory != review
             || !review && ledger.draft_key != day.key
             || ledger.requested == day.key
@@ -617,6 +622,32 @@ mod tests {
         ledger.confirmed = true;
         assert!(!ledger.due(&old, &to, true, 1));
         assert_eq!(ledger.phase(&shared, &to), "sent");
+    }
+
+    #[test]
+    fn bound_reading_cannot_be_shared_with_a_replacement_owner() {
+        let mut cfg = config();
+        cfg.persona.mode = super::super::settings::PersonaMode::Shared;
+        cfg.rules.memory = true;
+        let mut page = public();
+        page["companion"] = json!(cfg.persona.name);
+        page["op"] = json!("tick");
+        super::super::reading_memory::attach(&mut page, &cfg, |_| None);
+        let original = Edition::from_public(&page, &cfg).unwrap();
+        assert!(original.same_author);
+        let ledger = Ledger {
+            draft_key: original.key, text: "上次的预览".into(), ..Ledger::default()
+        };
+        cfg.rules.memory = false;
+        let paused = Edition::from_public(&page, &cfg).unwrap();
+        assert_eq!(ledger.view(&paused, &recipient(&cfg))["text"], "");
+        cfg.rules.memory = true;
+        cfg.rules.behavior.close_friend_qq = "333".into();
+        let changed = Edition::from_public(&page, &cfg).unwrap();
+        let to = recipient(&cfg);
+        let ledger = Ledger { grant: to.clone(), ..ledger };
+        assert_eq!(ledger.phase(&changed, &to), "previous");
+        assert!(!ledger.due(&changed, &to, true, 1));
     }
 
     #[test]

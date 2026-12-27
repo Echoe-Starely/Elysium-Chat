@@ -533,19 +533,34 @@ class FishDiary:
                 raise FishError("bili_storage")
         return rows
 
-    def mark_shared(self, uid, row, scope):
+    def mark_shared(self, uid, row, name, scope):
         # Reuse the verified sources. Keep only attribution, not a second diary.
         day = day_at(row["createdAt"])
         marks = self._load(uid, day, "shared") or {}
-        marks[row["bvid"]] = {"scope":scope, "at":row["createdAt"]}
+        marks[row["bvid"]] = {"name":name, "scope":scope, "at":row["createdAt"]}
         self._save(uid, day, "shared", marks)
+
+    @staticmethod
+    def _reader(marks, row):
+        mark = marks.get(row["bvid"])
+        if mark is None:
+            return None, None
+        if not isinstance(mark, dict) or type(mark.get("at")) is not int:
+            raise FishError("bili_storage")
+        if mark["at"] != row["createdAt"]:
+            return None, None
+        name, scope = mark.get("name"), mark.get("scope")
+        if (not _clean(name, 80) and not ("name" not in mark and scope)
+                or scope is not None and not (isinstance(scope, str) and re.fullmatch("[a-f0-9]{64}", scope))):
+            raise FishError("bili_storage")
+        return name, scope
 
     def recall_today(self, uid, scope, now):
         day = day_at(now)
         marks = self._load(uid, day, "shared") or {}
         videos = []
         for bvid, row in self._materials(uid, day).items():
-            if row["createdAt"] <= now and marks.get(bvid) == {"scope":scope, "at":row["createdAt"]}:
+            if row["createdAt"] <= now and self._reader(marks, row)[1] == scope:
                 videos.append(dict(bvid=bvid, title=row["title"], detail=row["evidence"][0], at=row["createdAt"]))
         return dict(date=day, videos=videos)
 
@@ -723,9 +738,15 @@ class FishDiary:
     def _snapshot(self, uid, day, public):
         rows = self._materials(uid, day)
         order = sorted(rows.values(), key=lambda r: (r["createdAt"], r["bvid"]))
+        # One diary per day. Show the full reading list, but write and share
+        # only the latest reader's own material, even across a mode change.
+        marks = self._load(uid, day, "shared") or {}
+        reader = self._reader(marks, order[-1]) if order else (None, None)
         thoughts = {} if public else self._thoughts(uid, day)
         inputs = []
         for row in order:
+            if self._reader(marks, row) != reader:
+                continue
             bvid = row["bvid"]
             if public:
                 fields = {"kind": row["kind"], "evidence": row["evidence"]}
@@ -734,7 +755,8 @@ class FishDiary:
             else:
                 continue
             inputs.append((bvid, {"id":len(inputs), "title":row["title"], **fields}))
-        return order, inputs, _fingerprint(inputs)
+        fingerprint = _fingerprint((reader, inputs) if reader[0] else inputs)
+        return order, inputs, fingerprint, reader
 
     def _cached(self, uid, day, public, fingerprint, inputs, *, render=False, annotate=False):
         fields = PUBLIC_FIELDS if public else ("privateDiary",)
@@ -799,25 +821,30 @@ class FishDiary:
         for public in (True, False):
             if not public and not private_enabled:
                 continue
-            _, inputs, fingerprint = self._snapshot(uid, day, public)
+            _, inputs, fingerprint, _ = self._snapshot(uid, day, public)
             if inputs and self._cached(uid, day, public, fingerprint, inputs) is None:
                 return True
         return False
 
     def public(self, uid, day, *, render=False, status="ready"):
-        rows, inputs, fingerprint = self._snapshot(uid, day, True)
+        rows, inputs, fingerprint, (name, scope) = self._snapshot(uid, day, True)
         result = (self._cached(uid, day, True, fingerprint, inputs, render=render, annotate=True)
                   if status == "ready" else None)
+        if result is None:
+            result = dict.fromkeys(PUBLIC_FIELDS)
+            if name:
+                result["companion"] = name
+        if not render and scope and "companion" in result:
+            result["readingScope"] = scope
         return {"status":"ready", "date":day, "count":len(rows), "sources":[_row_metadata(r) for r in rows],
-                "question":SHARED_QUESTION if result and "companion" in result else ELYSIA_QUESTION,
-                **(result or dict.fromkeys(PUBLIC_FIELDS))}
+                "question":SHARED_QUESTION if "companion" in result else ELYSIA_QUESTION, **result}
 
     def view(self, state, day, status="ready"):
         uid, enabled = state["uid"], state["settings"]["thoughts"]
         result = self.public(uid, day, render=True, status=status)
         private = None
         if enabled and status == "ready":
-            _, inputs, fingerprint = self._snapshot(uid, day, False)
+            _, inputs, fingerprint, _ = self._snapshot(uid, day, False)
             value = self._cached(uid, day, False, fingerprint, inputs, render=True)
             if value:
                 private = value["privateDiary"]
@@ -827,7 +854,6 @@ class FishDiary:
     async def generate(self, state, day, model, model_call, verify, profile=DEFAULT_FISH_PROFILE,
                        *, can_settle=lambda: True):
         uid = state["uid"]
-        shared = profile.get("mode") == "shared"
         public_error = None
         repair_left = True
         request = complete_json if model_call is complete else model_call
@@ -836,9 +862,14 @@ class FishDiary:
                 return
             if not public and not state["settings"]["thoughts"]:
                 continue
-            _, inputs, fingerprint = self._snapshot(uid, day, public)
+            _, inputs, fingerprint, (name, _) = self._snapshot(uid, day, public)
             if not inputs or self._cached(uid, day, public, fingerprint, inputs) is not None:
                 continue
+            shared = name is not None
+            if shared and (profile.get("mode") != "shared" or profile["name"].strip() != name):
+                profile = dict(mode="shared", name=name, summary="", voice="", boundaries="")
+            elif not shared and profile.get("mode") == "shared":
+                profile = self.store.profile()
             await verify(uid)
             if not can_settle():
                 return

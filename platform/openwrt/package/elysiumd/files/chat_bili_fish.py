@@ -167,11 +167,12 @@ def _valid_material(material, bvid):
 
 
 def _valid_resume(saved, job):
-    if not isinstance(saved, dict) or saved.keys() - {"reflection","material","readingScope"} != {
+    if not isinstance(saved, dict) or saved.keys() - {"reflection","material","readingScope","reader"} != {
             "request", "started", "requested", "recall", "resumes", "retryAt", "phase",
             "memory", "offered", "queue", "tried", "current", "observed"}:
         return False
     if ("readingScope" in saved and not _valid_scope(saved["readingScope"])
+            or "reader" in saved and not _clean(saved["reader"], 80)
             or saved["request"] != job.get("requestId") or job.get("trigger") not in ("manual", "scheduled")
             or type(saved["started"]) is not int or type(saved["retryAt"]) is not int
             or type(saved["resumes"]) is not int or not 0 <= saved["resumes"] <= len(READ_RETRY_SECONDS)
@@ -722,6 +723,14 @@ class BiliFish:
                     return {"status":"idle"} if op in ("due", "tick") else self._public(state, now)
                 if op == "due":
                     return {"status":"due", "uid":uid, "requestId":resume["request"]}
+                if (resume.get("reader") != (companion["name"].strip() if companion else None)
+                        or resume.get("readingScope") != data.get("readingScope")):
+                    # A new reader must not inherit someone else's search queue
+                    # or publish an observation left in an interrupted request.
+                    state.pop("resume")
+                    job.update(status="interrupted", stage="idle", error="bili_fish_interrupted")
+                    self.store.put(uid, "state", state)
+                    return {"status":"idle"} if op == "tick" else self._public(state, now)
                 try:
                     model_endpoint(data["model"])
                 except FishError:
@@ -732,10 +741,6 @@ class BiliFish:
                     return {"status":"model_required"}
                 resume["resumes"] += 1
                 job.update(status="running", error="")
-                if resume.get("readingScope") != data.get("readingScope"):
-                    # Never attribute an unfinished reading to a new owner.
-                    resume.pop("readingScope", None)
-                    topics = []
                 self.store.put(uid, "state", state)
                 self.reading_started_at = resume["started"]
                 self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion,
@@ -899,6 +904,8 @@ class BiliFish:
         state["resume"] = {"request":request_id, "started":now, "requested":requested,
                            "recall":False, "resumes":0, "retryAt":0,
                            "phase":"ordinary", "memory":None, "offered":None, "queue":None, "tried":[], "current":None, "observed":None}
+        if companion:
+            state["resume"]["reader"] = companion["name"].strip()
         if "readingScope" in data:
             state["resume"]["readingScope"] = data["readingScope"]
         # Exact receipt, budget and slot watermark are in the same atomic state replacement.
@@ -1311,9 +1318,6 @@ class BiliFish:
     async def _finish_reading(self, state, model, record, profile):
         day = day_at(record["createdAt"])
         self.diary.seed(state, day, _valid_record)
-        scope = state["resume"].get("readingScope")
-        if scope and profile.get("mode") == "shared":
-            self.diary.mark_shared(state["uid"], record, scope)
         if state["uid"] in self.diary_backlog:
             self.diary_backlog[state["uid"]].add(day)
         # A late private observation still belongs to its original diary. Do not
@@ -1361,6 +1365,9 @@ class BiliFish:
         elif not state["settings"]["thoughts"]:
             record = {**record, "thought":""}
         await self._verify_account(uid)
+        # Persist attribution before the record can be indexed by a restart.
+        if record["status"] != "no_evidence" and "reader" in checkpoint:
+            self.diary.mark_shared(uid, record, checkpoint["reader"], checkpoint.get("readingScope"))
         self.store.record(state, record)
         if record["status"] != "no_evidence":
             await self._finish_reading(state, model, record, profile)

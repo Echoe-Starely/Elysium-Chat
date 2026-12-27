@@ -83,6 +83,66 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reopened.operate(dict(op="diary", uid=UID))["companion"], "小禾")
         self.assertEqual(reopened.operate(dict(op="due"))["status"], "idle")
 
+    async def test_mode_change_between_reading_and_diary_cannot_change_the_reader(self):
+        app = self.restart()
+        app.operate(dict(op="diaryclock", time="09:00"))
+        app.operate(dict(op="run", uid=UID, requestId="e"*32, model=MODEL, companion=COMPANION))
+        await app.active[1]
+        app = self.restart()
+        passage = dict(text="我看到一棵树。", refs=[dict(id=0, evidenceIndex=0)])
+        self.model.side_effect = [dict(summary=passage, publicDiary=passage, reply=passage),
+                                  dict(privateDiary=passage)]
+        app.operate(dict(op="diaryrun", uid=UID, requestId="f"*32, model=MODEL))
+        await app.active[1]
+        day = app.public_today({"op":"today"})
+        self.assertEqual(day["question"], SHARED_QUESTION)
+        self.assertEqual(day["companion"], "小禾")
+
+    async def test_shared_diary_after_switch_uses_only_the_new_readers_material(self):
+        app = self.restart()
+        app.operate(dict(op="diaryclock", time="09:00"))
+        app.operate(dict(op="run", uid=UID, requestId="a"*32, model=MODEL))
+        await app.active[1]
+        app = self.restart()
+        app.now = lambda: NOW + 60
+        newer, scope = "BV0000000101", "d"*64
+        self.read.return_value.update(bvid=newer, url=f"https://www.bilibili.com/video/{newer}/?p=1",
+                                      title="Ocean", cues=[dict(at=1, end=2, text="A whale.")])
+        passage = dict(text="A whale.", refs=[dict(id=0, evidenceIndex=0)])
+        self.model.side_effect = [dict(summary="A whale.", thought="Blue.", references=[0]),
+                                  dict(summary=passage, publicDiary=passage, reply=passage),
+                                  dict(privateDiary=passage)]
+        app.operate(dict(op="run", uid=UID, requestId="b"*32, model=MODEL, bvid=newer,
+                         companion=COMPANION, readingScope=scope))
+        await app.active[1]
+        app.operate(dict(op="diaryrun", uid=UID, requestId="c"*32, model=MODEL, companion=COMPANION))
+        await app.active[1]
+        day = app.public_today({"op":"today"})
+        self.assertEqual(day["count"], 2)
+        self.assertEqual(day["readingScope"], scope)
+        self.assertEqual(day["reply"]["refs"], [newer])
+        self.assertNotIn("readingScope", app.operate(dict(op="diary", uid=UID)))
+        for call in self.model.await_args_list[3:]:
+            self.assertNotIn("Nature", str(call.args[2]))
+            self.assertNotIn("Green.", str(call.args[2]))
+        self.assertEqual([v["bvid"] for v in app.operate(dict(op="recall", scope=scope))["videos"]], [newer])
+
+    async def test_switching_to_shared_before_writing_cannot_claim_the_other_readers_video(self):
+        app = self.restart()
+        app.operate(dict(op="diaryclock", time="09:00"))
+        app.operate(dict(op="run", uid=UID, requestId="a"*32, model=MODEL))
+        await app.active[1]
+        passage = dict(text="A tree.", refs=[dict(id=0, evidenceIndex=0)])
+        self.model.side_effect = [dict(summary=passage, publicDiary=passage, reply=passage),
+                                  dict(privateDiary=passage)]
+        app.operate(dict(op="diaryrun", uid=UID, requestId="b"*32, model=MODEL, companion=COMPANION))
+        await app.active[1]
+        day = app.public_today({"op":"today"})
+        self.assertEqual(day["question"], ELYSIA_QUESTION)
+        self.assertNotIn("companion", day)
+        self.assertEqual(day["reply"]["refs"], [VIDEO])
+        self.assertNotIn("小禾", self.model.await_args_list[2].args[1])
+
     async def test_preview_and_owner_review_use_the_right_speaker(self):
         generate = AsyncMock(return_value={"text":"我今天看到树长新叶了。"})
         data = dict(persona=COMPANION, model=MODEL, question=SHARED_QUESTION, answer="树长新叶了。")
@@ -199,6 +259,25 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reopened.operate({"op": "due"})["status"], "idle")
         self.assertEqual(self.store.get("x", "state"), {"unrelated": True})
         self.assertFalse(self.legacy.exists())
+
+    async def test_pending_job_is_not_transferred_to_a_new_owner_or_reader(self):
+        for other in ({}, dict(companion=COMPANION, readingScope="c"*64),
+                      dict(companion=dict(COMPANION, name="小蓝"), readingScope="a"*64)):
+            saved = self.store.state(UID)
+            saved["timing"].update(date=day_at(NOW), used=1, lastAt=NOW-1)
+            saved["job"].update(trigger="manual", status="running", stage="select", requestId="2"*32)
+            saved["resume"] = dict(request="2"*32, started=NOW-1, requested=None, resumes=0, retryAt=0,
+                                   recall=False, phase="ordinary", memory=None, offered=None, queue=[VIDEO],
+                                   tried=[], current=None, observed=None, reader="小禾", readingScope="a"*64)
+            self.store.put(UID, "state", saved)
+            service = self.restart()
+            result = service.operate(dict(op="run", uid=UID, requestId="2"*32, model=MODEL, **other))
+            self.assertEqual(result["job"]["status"], "interrupted")
+            self.assertNotIn("resume", self.store.state(UID))
+            self.assertEqual(result["quota"]["used"], 1)
+            self.assertIsNone(service.active)
+        self.read.assert_not_awaited()
+        self.model.assert_not_awaited()
 
     async def test_legacy_pending_job_is_not_replayed_or_charged_twice(self):
         saved = self.store.state(UID)

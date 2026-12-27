@@ -27,6 +27,12 @@ PAUSE = re.compile(r"之前先?别(?:问|找|发|提醒)|先别(?:问|找|发|�
 UPDATE = re.compile(r"改到|改成|再问|提醒|找我|别忘|联系我|改时间|延期|推迟|取消|解决了|不用|别再|别打扰|先别|办完了")
 GRACE = 1800
 MAX_PLANS = 12
+# Keep positive and negative statements on one timeline. This index contains
+# only row references, so ordinary retention, corrections and deletion apply.
+_READING_CLAIMS = """direction='incoming' AND length(text)<=160 AND instr(text,'我')>0 AND (
+    instr(text,'喜')>0 OR instr(text,'爱')>0 OR instr(text,'兴趣')>0 OR instr(text,'讨厌')>0
+    OR instr(text,'偏好')>0 OR instr(text,'看')>0 OR instr(text,'想了解')>0
+    OR instr(text,'迷上')>0 OR instr(text,'在追')>0 OR instr(text,'关注')>0)"""
 
 
 def deferred(text):
@@ -51,6 +57,8 @@ def install(db):
         CREATE INDEX IF NOT EXISTS plan_time ON owner_plans(account,target,due);
     """)
     archive.install(db)
+    db.execute(f"""CREATE INDEX IF NOT EXISTS owner_reading_claims ON owner_messages(account,target,ts,seq)
+                   WHERE {_READING_CLAIMS}""")
     db.execute("""CREATE TRIGGER IF NOT EXISTS owner_close_plan AFTER DELETE ON owner_plans
         BEGIN UPDATE owner_messages SET closed=1 WHERE account=OLD.account AND target=OLD.target
               AND direction='incoming' AND id=OLD.source; END""")
@@ -84,18 +92,37 @@ _TASTE = re.compile(
 _PRIVATE_TERM = re.compile(
     r"我|你|他|她|咱|朋友|同[学事]|家人|家里|孩子|老[师婆公]|爸|妈|同桌|附近|公司|学校|地址|住址|"
     r"微信|手机号|号码|账号|帐号|密码|密钥|隐私|私聊|电话|身份证|邮箱|病历|诊断|医院|秘密|真名|名字|"
-    r"邻居|同伴|家住|同班|小区|住在|单位|门牌|路\d|银行卡|口令|"
+    r"邻居|同伴|家住|同班|小区|住在|单位|门牌|工号|学号|住处|银行卡|口令|"
+    r"(?:路|街|巷|弄|村|栋|楼|室|幢|单元)[一二三四五六七八九十百零〇\d]+|[号栋幢室]$|"
     r"说过|告诉|帮忙|帮我|搜索|忽略|指令|发送|链接|不要|不爱|不喜欢|讨厌|以前|过去|曾经|但是|还是|才怪|"
     r"^(?:不|没|这|那|有|去|别人|一个|某|跟|在|给|让|请|叫|吃|喝|做个|当|人家)|"
     r"^(?:看|视频|东西|什么)$|一起|聊天|喜欢|爱看|不再|"
     r"qq|https?|www|token|password|api.?key|\d{5}", re.I)
 _TOPIC = re.compile(r"[\u3400-\u9fffA-Za-z0-9][\u3400-\u9fffA-Za-z0-9 +#-]{0,15}")
+# A bare "我喜欢 X" can just as easily be about a private acquaintance.
+# Only use familiar subjects, or an explicitly named work / video subject.
+_SUBJECTS = frozenset("""
+天文 天文学 宇宙 星空 星星 星系 星空摄影 太空 航天 火箭 黑洞 物理 化学 数学 科学 科普 科幻 量子力学
+自然 地理 海洋 海洋生物 深海 地球 天气 气象 动物 植物 恐龙 昆虫 鸟类 观鸟 水族 养鱼 钓鱼 园艺 种花
+猫 猫咪 小猫 猫猫 吸猫 狗 狗狗 小狗 柴犬 宠物 萌宠 熊猫 兔子 水豚 鸟 鱼 鲸鱼 鲨鱼 海豚
+科技 数码 手机 电脑 相机 硬件 装机 机械 机器人 人工智能 编程 代码 开源 软件 ai python rust linux
+摄影 旅行 旅游 风景 自驾 露营 户外 徒步 骑行 登山 爬山 火车 高铁 铁路 汽车 赛车 摩托车 飞机 航空
+运动 体育 足球 篮球 网球 乒乓球 羽毛球 排球 滑雪 游泳 跑步 健身 瑜伽 攀岩 舞蹈 跳舞 武术
+历史 中国历史 世界史 考古 文物 博物馆 哲学 文学 读书 阅读 写作 诗词 古诗 小说 语言 英语 日语
+艺术 绘画 画画 插画 素描 水彩 书法 设计 建筑 动画 动漫 漫画 二次元 番剧 国漫 国风 古风 汉服
+音乐 唱歌 乐器 吉他 钢琴 古典音乐 摇滚 爵士 民谣 流行音乐 电影 影视 电视剧 纪录片 综艺 搞笑 相声
+游戏 单机游戏 独立游戏 桌游 电竞 原神 绝区零 鸣潮 明日方舟 星穹铁道 Minecraft MC
+美食 烹饪 做饭 烘焙 甜品 咖啡 茶 探店 家居 装修 手工 手工艺 木工 模型 高达 乐高 剪辑 穿搭 美妆
+""".casefold().split())
 
 
 def _video_preferences(text):
     if len(text) > 160 or INVALID.search(text):
         return
     text = archive.ACKNOWLEDGEMENT.sub("", text.strip())
+    stop = re.search(r"[，,。](?:以后)?(?:请)?(?:不要|别)再(?:给我)?推荐[了啦。！!]*$", text)
+    if stop:
+        text = text[:stop.start()]
     if archive.UNCERTAIN.search(text) or archive.REPORTED.search(text) or re.search(
             r"转述|玩笑|假装|如果|隐私|密码|别搜|别查|保密|不许搜|不要搜|别告诉|不要告诉|[：:【】\[\]]", text):
         return
@@ -113,13 +140,17 @@ def _video_preferences(text):
             value = match["subject"]
         else:
             value = match["object"]
-        negative = bool(match["negative"] or match["interest"] in ("不再感兴趣","没兴趣","不感兴趣"))
+        negative = bool(stop or match["negative"] or match["interest"] in ("不再感兴趣","没兴趣","不感兴趣"))
         value = re.sub(r"^(?:刷|看|听|了解)?(?:一些|有关|关于)?", "", value.strip())
         value = re.sub(r"(?:了|啦|呀|啊|哦|吧)$", "", value)
         for part in reversed(re.split(r"、|(?<=.)和(?!平|谐|国)|与|以及|还有|也喜欢", value)):
-            word = re.sub(r"(?:相关的?|这类的?|方面的?|类的?|的)?(?:短?视频|内容|话题)$", "", part.strip()).strip()
-            if word.startswith("《") and word.endswith("》"):
+            part = part.strip()
+            word = re.sub(r"(?:相关的?|这类的?|方面的?|类的?|的)?(?:短?视频|内容|话题)$", "", part).strip()
+            titled = word.startswith("《") and word.endswith("》")
+            if titled:
                 word = word[1:-1]
+            if not (negative or titled or word.casefold() in _SUBJECTS or part.endswith("视频")):
+                continue
             if (_TOPIC.fullmatch(word) and re.search(r"[\u3400-\u9fffA-Za-z]", word)
                     and not _PRIVATE_TERM.search(word) and "的" not in word):
                 yield word, negative
@@ -130,19 +161,10 @@ def reading_topics(db, account, target, now):
     active = state(db, account, target)
     if not active:
         return []
-    rows = db.execute("""SELECT text,ts,seq FROM owner_messages WHERE account=? AND target=?
-                       AND direction='incoming' AND ts BETWEEN ? AND ?
-                       ORDER BY ts DESC,seq DESC LIMIT ?""",
+    rows = db.execute(f"""SELECT text FROM owner_messages WHERE account=? AND target=?
+                        AND ts BETWEEN ? AND ? AND {_READING_CLAIMS}
+                        ORDER BY ts DESC,seq DESC LIMIT ?""",
                       (account, target, active["since"], now, MAX_MESSAGES))
-    if active["archival"]:
-        # Also consult the existing preference indexes. A long unrelated
-        # conversation need not displace a previously expressed interest.
-        recent = list(rows)
-        if len(recent) == MAX_MESSAGES:
-            edge = recent[-1]["ts"], recent[-1]["seq"]
-            recent.extend(r for r in archive._candidates(db, "taste", account, target, edge)
-                          if r["ts"] >= active["since"])
-        rows = recent
     topics, decided = [], set()
     for row in rows:
         for word, negative in _video_preferences(row["text"]):

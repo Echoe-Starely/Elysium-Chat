@@ -361,6 +361,14 @@ fn update(
             if v.shared() && (v.name.trim().is_empty() || v.name.chars().any(char::is_control)) {
                 return Err(fail(422, "persona_invalid", "请给共同使用的人设填写单行角色名称。"));
             }
+            if v.shared() {
+                for field in [&mut v.summary, &mut v.voice, &mut v.boundaries] {
+                    *field = field.replace("\r\n", "\n");
+                    if field.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
+                        return Err(fail(422, "persona_invalid", "共同人设中含有无法使用的控制字符，请检查粘贴的内容。"));
+                    }
+                }
+            }
             if !v.valid() {
                 return Err(fail(422,"persona_invalid","角色名称最多 80 字，角色简介最多 8000 字，表达方式和边界各最多 4000 字。"));
             }
