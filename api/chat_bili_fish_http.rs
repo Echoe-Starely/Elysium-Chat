@@ -360,6 +360,9 @@ fn apply_reading_config(request: &mut Value, cfg: &super::Settings) {
     request["model"] = serde_json::json!(saved_model(cfg));
     if cfg.persona.shared() {
         request["companion"] = serde_json::json!(cfg.persona);
+        super::reading_memory::attach(request, cfg, |owner| {
+            super::Managed(RuntimeSource::Openwrt).request("reading-topics", owner).ok()
+        });
     }
 }
 
@@ -397,6 +400,8 @@ pub(in crate::server) fn start_schedule(source: RuntimeSource) -> std::io::Resul
     if source != RuntimeSource::Openwrt {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    super::reading_memory::start(source)?;
     #[cfg(target_os = "linux")]
     std::thread::Builder::new()
         .name("bilibili-schedule".into())
@@ -1470,6 +1475,18 @@ mod tests {
         assert!(serde_json::from_value::<super::super::Persona>(json!({
             "mode":"other","name":"x","summary":"","voice":"","boundaries":""
         })).is_err());
+    }
+
+    #[test]
+    fn the_console_cannot_request_private_recall_or_supply_owner_topics() {
+        assert!(!operation(json!({"op":"recall","scope":"a".repeat(64)})));
+        let run = json!({"op":"run","uid":"12","requestId":ID});
+        assert!(operation(run.clone()));
+        for (field, value) in [("readingScope", json!("a".repeat(64))), ("ownerTopics", json!(["天文"]))] {
+            let mut injected = run.clone();
+            injected[field] = value;
+            assert!(!operation(injected));
+        }
     }
 
     #[test]

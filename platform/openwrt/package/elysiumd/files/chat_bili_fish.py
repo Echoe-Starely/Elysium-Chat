@@ -167,11 +167,12 @@ def _valid_material(material, bvid):
 
 
 def _valid_resume(saved, job):
-    if not isinstance(saved, dict) or saved.keys() - {"reflection","material"} != {
+    if not isinstance(saved, dict) or saved.keys() - {"reflection","material","readingScope"} != {
             "request", "started", "requested", "recall", "resumes", "retryAt", "phase",
             "memory", "offered", "queue", "tried", "current", "observed"}:
         return False
-    if (saved["request"] != job.get("requestId") or job.get("trigger") not in ("manual", "scheduled")
+    if ("readingScope" in saved and not _valid_scope(saved["readingScope"])
+            or saved["request"] != job.get("requestId") or job.get("trigger") not in ("manual", "scheduled")
             or type(saved["started"]) is not int or type(saved["retryAt"]) is not int
             or type(saved["resumes"]) is not int or not 0 <= saved["resumes"] <= len(READ_RETRY_SECONDS)
             or type(saved["recall"]) is not bool or saved["phase"] not in ("init", "ordinary", "memory")
@@ -487,6 +488,10 @@ class FishStore:
         return previous["status"] == "no_evidence" and now - previous["createdAt"] >= 86400
 
 
+def _valid_scope(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-f0-9]{64}", value))
+
+
 class BiliFish:
     def __init__(self, store, account, discover, read, verify, *, frames=None, model_call=complete, now=time.time,
                  x_database=None, publish=None):
@@ -615,6 +620,15 @@ class BiliFish:
         if not isinstance(data, dict):
             raise ValueError("invalid reading operation")
         op = data.get("op")
+        if op == "recall":
+            if data.keys() != {"op", "scope"} or not _valid_scope(data["scope"]):
+                raise ValueError("invalid reading recall")
+            uid = self.account()
+            if not uid:
+                return {"status":"idle"}
+            today = self.diary.recall_today(uid, data["scope"], int(self.now()))
+            self._account(uid)
+            return today
         if op == "diaryclock":
             if data.keys() == {"op", "time"}:
                 close_time = data["time"]
@@ -643,6 +657,18 @@ class BiliFish:
         if op in ("run", "tick", "draft", "diaryrun") and "companion" in data:
             required[op].add("companion")
             companion = companion_profile(data["companion"])
+        topics = []
+        if op in ("run", "tick") and companion and "readingScope" in data:
+            if not _valid_scope(data["readingScope"]):
+                raise ValueError("invalid reading scope")
+            required[op].add("readingScope")
+            if "ownerTopics" in data and "bvid" not in data:
+                required[op].add("ownerTopics")
+                topics = data["ownerTopics"]
+                if (not isinstance(topics, list) or not 1 <= len(topics) <= 6
+                        or not all(_clean(t, 16) and t == t.strip()
+                                   and re.fullmatch(r"[\u3400-\u9fffA-Za-z0-9 +#-]+", t) for t in topics)):
+                    raise ValueError("invalid reading topics")
         if op == "run" and "bvid" in data:
             required["run"].add("bvid")
             if not isinstance(data["bvid"], str) or not re.fullmatch(r"BV[A-Za-z0-9]{10}", data["bvid"]):
@@ -706,9 +732,14 @@ class BiliFish:
                     return {"status":"model_required"}
                 resume["resumes"] += 1
                 job.update(status="running", error="")
+                if resume.get("readingScope") != data.get("readingScope"):
+                    # Never attribute an unfinished reading to a new owner.
+                    resume.pop("readingScope", None)
+                    topics = []
                 self.store.put(uid, "state", state)
                 self.reading_started_at = resume["started"]
-                self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion)), state)
+                self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion,
+                                                                 owner_topics=topics)), state)
                 return {"status":"started"} if op == "tick" else self._public(state, now)
         if op in ("due", "tick"):
             if self.active is not None:
@@ -864,14 +895,17 @@ class BiliFish:
             state["timing"]["lastAt"] = now
         state["job"] = _job("running", request_id, "read" if requested else "discovery",
                             trigger="scheduled" if op == "tick" else "manual")
-        # Keep the checkpoint shape readable by older releases on rollback.
+        # The checkpoint retains attribution across restarts, never the QQ topics.
         state["resume"] = {"request":request_id, "started":now, "requested":requested,
                            "recall":False, "resumes":0, "retryAt":0,
                            "phase":"ordinary", "memory":None, "offered":None, "queue":None, "tried":[], "current":None, "observed":None}
+        if "readingScope" in data:
+            state["resume"]["readingScope"] = data["readingScope"]
         # Exact receipt, budget and slot watermark are in the same atomic state replacement.
         self.store.put(uid, "state", state)
         self.reading_started_at = now
-        self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion)), state)
+        self.active = (uid, asyncio.create_task(self._run(state, data["model"], companion=companion,
+                                                         owner_topics=topics)), state)
         return {"status": "started"} if op == "tick" else self._public(state, now)
 
     def _impressions(self, state, day, diary):
@@ -923,7 +957,7 @@ class BiliFish:
         return result
 
     def _search_plan(self, state, terms, earlier):
-        # Keep private questions local. Only the account's configured terms go to search.
+        # Keep private diary questions local. Use them only to order saved interests.
         request = state["job"]["requestId"]
         scope = hashlib.sha256(json.dumps(state["settings"],sort_keys=True).encode()).hexdigest()
         last = _selection(self.store, state["uid"])
@@ -940,7 +974,7 @@ class BiliFish:
             pool[1:] = sorted(pool[1:],key=lambda term: term.casefold() not in focus)
         return pool[:2], page, {"uid":state["uid"],"request":request,"scope":scope,"cursor":cursor}
 
-    async def _choose(self, state, model, profile, *, skip=()):
+    async def _choose(self, state, model, profile, *, skip=(), owner_topics=()):
         uid, prefs = state["uid"], state["settings"]
         terms = prefs["interests"]
         checkpoint = state["resume"]
@@ -950,6 +984,21 @@ class BiliFish:
         # One extra page at most, within the existing request and ledger entry.
         # The initial pass and any reduced retry share a two-call selection budget.
         exclude = [term.casefold() for term in prefs["exclude"]]
+        shared = [word for word in owner_topics if not any(x in word.casefold() for x in exclude)]
+        if shared:
+            # The existing search budget is two terms. Keep one for the
+            # companion's own rotating interests and rotate the other independently.
+            last = _selection(self.store, uid) or {}
+            turn = last.get("sharedTurn", -1)
+            if type(turn) is not int or not 0 <= turn < 60:
+                turn = -1
+            if last.get("request") != plan["request"] or turn < 0:
+                turn = (turn + 1) % 60
+            plan["sharedTurn"] = turn
+            extra = [word for word in shared if not terms or word.casefold() != terms[0].casefold()]
+            if extra:
+                offset = turn % len(extra)
+                terms = (terms[:1] + extra[offset:] + extra[:offset])[:2]
         seen = set(skip)
         first_counts = None
         original_settings = dict(prefs)
@@ -980,7 +1029,8 @@ class BiliFish:
                 self._empty_page = None
             if items:
                 picks = await self._pick(state, model, profile, items, examples,
-                                         allow_reduce=not attempt, first_plan=plan if first_page else None)
+                                         allow_reduce=not attempt, first_plan=plan if first_page else None,
+                                         owner_topics=shared, prefer_owner=plan.get("sharedTurn", 0) % 2 == 0)
                 if picks is None or (attempt and (prefs!=original_settings or self.store.reading_owner()!=uid)):
                     return []
             counts = dict(offered=len(offered), excluded=len(offered)-len(allowed),
@@ -1006,7 +1056,8 @@ class BiliFish:
             checkpoint.update(offered=None, queue=[])
             self._progress(state, "discovery")
 
-    async def _pick(self, state, model, profile, items, examples, *, allow_reduce, first_plan=None):
+    async def _pick(self, state, model, profile, items, examples, *, allow_reduce, first_plan=None,
+                    owner_topics=(), prefer_owner=False):
         uid, prefs = state["uid"], state["settings"]
         self._progress(state, "select")
         candidates = [{"id": i, "title": item["title"], "author": item["author"]} for i, item in enumerate(items)]
@@ -1014,6 +1065,12 @@ class BiliFish:
         if examples:
             material["feedback"] = examples
         instruction = SELECTION
+        if owner_topics:
+            material["ownerInterests"] = owner_topics
+            instruction += (" interests 是你自己的兴趣，ownerInterests 是主号明确说过的喜好。两者都能独立成为选片理由。"
+                            "优先遵守排除词和反馈，不把主号的喜好说成自己的。"
+                            + ("同样合适时优先挑主号可能喜欢、值得和对方聊的视频。" if prefer_owner
+                               else "同样合适时优先追踪你自己感兴趣的话题。"))
         earlier = []
         if self.diary.can_recall(state):
             focus = " ".join(c["title"] for c in candidates)
@@ -1254,6 +1311,9 @@ class BiliFish:
     async def _finish_reading(self, state, model, record, profile):
         day = day_at(record["createdAt"])
         self.diary.seed(state, day, _valid_record)
+        scope = state["resume"].get("readingScope")
+        if scope and profile.get("mode") == "shared":
+            self.diary.mark_shared(state["uid"], record, scope)
         if state["uid"] in self.diary_backlog:
             self.diary_backlog[state["uid"]].add(day)
         # A late private observation still belongs to its original diary. Do not
@@ -1368,7 +1428,7 @@ class BiliFish:
                 raise failure
             receipt["initial"] = receipt["reason"]
 
-    async def _run(self, state, model, *, preview=None, diary_day=None, companion=None):
+    async def _run(self, state, model, *, preview=None, diary_day=None, companion=None, owner_topics=()):
         job = state["job"]
         reading = state.get("resume")
         report = _reading_report(self.store, state["uid"], job) if reading and reading["resumes"] else None
@@ -1396,7 +1456,8 @@ class BiliFish:
                 if scheduled and not state["schedule"]["enabled"]:
                     raise FishError("bili_fish_interrupted")
             if checkpoint["queue"] is None:
-                items = [{"bvid": requested}] if requested else await self._choose(state, model, profile, skip=checkpoint["tried"])
+                items = [{"bvid": requested}] if requested else await self._choose(
+                    state, model, profile, skip=checkpoint["tried"], owner_topics=owner_topics)
                 remaining = 3 - job["attempted"]
                 checkpoint["queue"] = [item["bvid"] for item in items[:remaining]]
                 checkpoint["offered"] = None

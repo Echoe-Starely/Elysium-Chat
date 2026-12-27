@@ -1,5 +1,6 @@
 """Exercise the native QQ worker offline with a local inbox and synthetic events."""
 
+import asyncio
 import sys
 import tempfile
 import time
@@ -7,7 +8,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "platform/openwrt/package/elysiumd/files"))
-from worker import History, Worker
+from worker import History, Worker, owner
 
 
 class Bot:
@@ -58,6 +59,81 @@ class InboxRestore(unittest.IsolatedAsyncioTestCase):
     def inbox(self):
         rows = self.worker.history.db.execute("SELECT kind, target, id, direction FROM messages ORDER BY rowid")
         return [tuple(row) for row in rows]
+
+    def shared(self):
+        self.worker.permissions(self.contacts)
+        self.worker.config = dict(persona=dict(name="小禾", mode="shared"),
+            rules=dict(memory=True, privateReplies=True,
+                       behavior=dict(closeFriendAccountId="123", closeFriendQq="456", longTermMemory=True)))
+        owner.configure(self.worker.history.db, "123", self.worker.config["rules"])
+        self.worker.history.collect_owner = True
+        return dict(accountId="123", targetId="456", name="小禾")
+
+    async def test_only_owner_preferences_are_used_and_edits_take_effect(self):
+        peer = self.shared()
+        db = self.worker.history.db
+        now = int(time.time())
+        texts = ["我最近特别喜欢天文和黑洞。", "我喜欢看猫咪的视频！", "我现在不喜欢黑洞了",
+                 "朋友说，我喜欢火车", "要是我喜欢摄影呢？", "我喜欢你", "我喜欢账号123456",
+                 "我喜欢的密码是abc", "我喜欢https://example.org", "我喜欢星空吗？",
+                 "我对海洋很感兴趣", "我喜欢看天文"]
+        for n, text in enumerate(texts):
+            owner.record(db, "123", "456", str(n), "incoming", now, text, "")
+        owner.record(db, "123", "456", "90", "outgoing", now, "我喜欢园艺", "")
+        owner.record(db, "123", "456", "91", "incoming", now+10000, "我喜欢模型", "")
+        self.assertEqual(await self.worker.action("reading-topics", peer), ["天文", "海洋", "猫咪"])
+        for replacement in [dict(accountId="789"), dict(targetId="789"), dict(name="旧伙伴")]:
+            self.assertEqual(await self.worker.action("reading-topics", peer | replacement), [])
+        for op in ("correct", "forget"):
+            row = db.execute("SELECT * FROM owner_messages WHERE id='1'").fetchone()
+            owner.manage(db, "123", "456", dict(op=op, seq=row["seq"], version=owner.archive.version(row),
+                                               text="我喜欢画画"))
+            expected = ["天文", "海洋"] + (["画画"] if op == "correct" else [])
+            self.assertEqual(await self.worker.action("reading-topics", peer), expected)
+        self.worker.config["persona"]["mode"] = "separate"
+        self.assertEqual(await self.worker.action("reading-topics", peer), [])
+        self.worker.config["persona"]["mode"] = "shared"
+        self.worker.config["rules"]["memory"] = False
+        self.assertEqual(await self.worker.action("reading-topics", peer), [])
+        self.worker.config["rules"]["memory"] = True
+        self.worker.allowed.clear()
+        self.assertEqual(await self.worker.action("reading-topics", peer), [])
+
+    async def test_old_interests_survive_unrelated_chatter_only_in_the_retained_archive(self):
+        peer = self.shared()
+        now = int(time.time())
+        db = self.worker.history.db
+        owner.record(db, "123", "456", "old", "incoming", now, "我喜欢天文和黑洞。", "")
+        for i in range(owner.MAX_MESSAGES):
+            owner.record(db, "123", "456", str(i), "incoming", now, "普通消息", "")
+        self.assertCountEqual(await self.worker.action("reading-topics", peer), ["天文", "黑洞"])
+        owner.record(db, "123", "456", "new", "incoming", now, "我对黑洞不感兴趣了。", "")
+        self.assertEqual(await self.worker.action("reading-topics", peer), ["天文"])
+        owner.forget(db, "123", "456")
+        self.assertEqual(await self.worker.action("reading-topics", peer), [])
+
+    async def test_live_recall_only_for_current_owner_pending_request_and_date(self):
+        import datetime
+        peer = self.shared()
+        now = int(time.time())
+        date = datetime.datetime.fromtimestamp(now, datetime.timezone(datetime.timedelta(hours=8))).date()
+        row = dict(bvid="BV0000000001", title="黑洞", detail="光线弯曲", at=now)
+        data = dict(date=str(date), videos=[row, dict(row, at=now-86400), dict(row, at=now+86400)])
+        self.assertIsNone(await self.worker.today_reading("123", "789"))
+        task = asyncio.create_task(self.worker.today_reading("123", "456"))
+        ticket = await asyncio.wait_for(self.worker.action("reading-wait", {}), 1)
+        self.assertEqual(ticket["owner"], peer)
+        await self.worker.action("reading-result", dict(token="expired", reading=data))
+        self.assertFalse(task.done())
+        await self.worker.action("reading-result", dict(token=ticket["token"], reading=data))
+        result = await task
+        self.assertEqual(result["count"], 1)
+        self.assertEqual(result["latest"][0]["detail"], "光线弯曲")
+        task = asyncio.create_task(self.worker.today_reading("123", "456"))
+        await asyncio.wait_for(self.worker.action("reading-wait", {}), 1)
+        self.worker.reset_replies()
+        self.assertIsNone(await task)
+        self.assertIsNone(await self.worker.today_reading("123", "456"))
 
     async def test_paused_restart_keeps_history_and_records_only_authorized_messages(self):
         self.worker.permissions(self.contacts)

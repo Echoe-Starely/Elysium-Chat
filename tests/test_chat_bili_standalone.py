@@ -100,6 +100,73 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         self.assertIn("不要说自己看了视频", generate.await_args.args[1])
         self.assertIn("转述", contact_guide(False, True))
 
+    async def test_shared_search_and_same_day_recall_do_not_wait_for_the_diary(self):
+        app = self.restart()
+        app.operate(dict(op="settings", uid=UID, settings=dict(interests=["Nature", "科学"], exclude=["游戏"], thoughts=True)))
+        scope = "a"*64
+        self.discover.return_value["items"][0]["title"] = "黑洞"
+        app.operate(dict(op="run", requestId="2"*32, uid=UID, model=MODEL, companion=COMPANION,
+                         readingScope=scope, ownerTopics=["黑洞", "游戏解说"]))
+        await app.active[1]
+        self.assertEqual(self.discover.await_args.args[0], ["Nature", "黑洞"])
+        pick, read = self.model.await_args_list
+        self.assertEqual(pick.args[2]["ownerInterests"], ["黑洞"])
+        self.assertEqual(pick.args[2]["interests"], ["Nature", "科学"])
+        self.assertNotIn("ownerInterests", read.args[2])
+        reopened = self.restart()
+        reply = reopened.operate(dict(op="recall", scope=scope))
+        self.assertEqual(reply, dict(date=day_at(NOW), videos=[
+            dict(bvid=VIDEO,title="Nature",detail="A tree.",at=NOW)]))
+        self.assertNotIn("Green.", str(reply))
+        self.assertNotIn(scope, str(reopened.operate(dict(op="state"))))
+        self.assertNotIn("黑洞", str(self.store.state(UID)))
+        self.assertEqual(reopened.operate(dict(op="recall", scope="b"*64))["videos"], [])
+        reopened.now = lambda: NOW+86400
+        self.assertEqual(reopened.operate(dict(op="recall", scope=scope))["videos"], [])
+        reopened.now = lambda: NOW
+        reopened.account = lambda: "789"
+        self.assertEqual(reopened.operate(dict(op="recall", scope=scope))["videos"], [])
+
+    async def test_topics_are_ephemeral_and_never_apply_to_separate_or_fixed_readings(self):
+        app = self.restart()
+        request = dict(op="run", requestId="b"*32, uid=UID, model=MODEL)
+        topics = dict(companion=COMPANION, readingScope="e"*64, ownerTopics=["黑洞"])
+        for invalid in (dict(ownerTopics=["天文"]), dict(readingScope="a"*64),
+                        dict(topics, bvid=VIDEO), dict(topics, ownerTopics=["https://test"]),
+                        dict(topics, readingScope="bad"), dict(topics, ownerTopics=["天空"]*7)):
+            with self.assertRaises(ValueError):
+                app.operate(request | invalid)
+        app.operate(request)
+        await app.active[1]
+        self.assertEqual(self.discover.await_args.args[0], [])
+        self.assertNotIn("ownerInterests", self.model.await_args_list[0].args[2])
+        self.assertEqual(app.operate(dict(op="recall",scope=topics["readingScope"]))["videos"], [])
+
+    async def test_missing_evidence_cannot_become_a_memory(self):
+        app = self.restart()
+        self.read.return_value["cues"] = []
+        app.frames = None
+        app.operate(dict(op="run", uid=UID, requestId="b"*32, model=MODEL,
+                         companion=COMPANION, readingScope="c"*64, ownerTopics=["天文"]))
+        await app.active[1]
+        self.assertEqual(self.discover.await_args.args[0], ["天文"])
+        self.assertEqual(app.operate(dict(op="recall",scope="c"*64))["videos"], [])
+
+    async def test_rotation_reserves_a_slot_for_each_and_preserves_feedback_settings(self):
+        app = self.restart()
+        prefs = dict(interests=["音乐", "自然"], exclude=["广告"], thoughts=True)
+        app.operate(dict(op="settings", uid=UID, settings=prefs))
+        self.model.side_effect = [{"picks":[]}, {"picks":[]}]
+        for key in ("a", "b"):
+            app = self.restart()
+            app.operate(dict(op="run", requestId=key*32, uid=UID, model=MODEL,
+                             companion=COMPANION, readingScope="d"*64, ownerTopics=["天文", "海洋"]))
+            await app.active[1]
+        self.assertEqual([c.args[0] for c in self.discover.await_args_list], [["音乐", "天文"], ["自然", "海洋"]])
+        self.assertEqual(app.operate(dict(op="state"))["settings"], prefs)
+        self.assertIn("优先挑主号", self.model.await_args_list[0].args[1])
+        self.assertIn("优先追踪你自己", self.model.await_args_list[1].args[1])
+
     async def test_invalid_companion_cannot_start_or_overwrite_a_task(self):
         app = self.restart()
         for value in [None, dict(COMPANION, mode="separate"), dict(COMPANION, name="a\nb"),

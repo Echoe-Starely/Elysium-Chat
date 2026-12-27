@@ -533,6 +533,22 @@ class FishDiary:
                 raise FishError("bili_storage")
         return rows
 
+    def mark_shared(self, uid, row, scope):
+        # Reuse the verified sources. Keep only attribution, not a second diary.
+        day = day_at(row["createdAt"])
+        marks = self._load(uid, day, "shared") or {}
+        marks[row["bvid"]] = {"scope":scope, "at":row["createdAt"]}
+        self._save(uid, day, "shared", marks)
+
+    def recall_today(self, uid, scope, now):
+        day = day_at(now)
+        marks = self._load(uid, day, "shared") or {}
+        videos = []
+        for bvid, row in self._materials(uid, day).items():
+            if row["createdAt"] <= now and marks.get(bvid) == {"scope":scope, "at":row["createdAt"]}:
+                videos.append(dict(bvid=bvid, title=row["title"], detail=row["evidence"][0], at=row["createdAt"]))
+        return dict(date=day, videos=videos)
+
     def _thoughts(self, uid, day):
         value = self._load(uid, day, "thoughts") or {}
         if len(value) > MAX_DAY_SOURCES or any(not BVID.fullmatch(k) or not _clean(v, 400) for k, v in value.items()):

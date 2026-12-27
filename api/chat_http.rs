@@ -11,6 +11,9 @@ use std::sync::{Mutex, MutexGuard, TryLockError};
 mod bilibili;
 #[path = "chat_bili_fish_http.rs"]
 mod bili_fish;
+#[cfg(any(target_os = "linux", test))]
+#[path = "chat_reading_memory.rs"]
+mod reading_memory;
 #[path = "chat_fish_relay.rs"]
 mod fish_relay;
 pub(super) use fish_relay::start as start_fish_relay;

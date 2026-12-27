@@ -10,7 +10,7 @@ const rules = defineModel<ChatRules>({ required: true });
 const props = withDefaults(defineProps<{
   formId: string; triggers: { value: string; label: string }[]; busy: boolean;
   officialTextModel: boolean; account: string; contacts: ChatContact[];
-  browserSocketPresent?: boolean;
+  browserSocketPresent?: boolean; shared?: boolean;
 }>(), { browserSocketPresent: undefined });
 const emit = defineEmits<{ edit: []; save: []; invalid: [event: Event] }>();
 const behavior = computed(() => rules.value.behavior);
@@ -107,6 +107,7 @@ const enabledParticipation = computed(() =>
       <OsGlass class="card chat-rule-card" aria-label="主号与记忆">
         <h2>主号与记忆</h2>
         <ChatRuleSwitch label="会话记忆" :checked="rules.memory" :disabled="busy" @toggle="toggleMemory" />
+        <small v-if="shared">开启后，伙伴会从主号私聊中提取兴趣关键词，用于 B 站搜索。搜索时只发送关键词。只有主号能在私聊中询问伙伴当天看过的视频。</small>
         <template v-if="behavior">
           <OsSelect label="QQ 主号" :model-value="main" :options="mainOptions" :disabled="busy"
             @update:model-value="writeBehavior({ longTermMemory: false, closeFriendQq: $event, closeFriendAccountId: $event ? account : '', closeFriendTimes: [], closeFriendIntervalMinutes: 0 })" />

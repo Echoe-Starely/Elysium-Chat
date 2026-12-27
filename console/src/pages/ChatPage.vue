@@ -300,6 +300,7 @@ const lastActivity = computed(() => {
 
         <OsGlass v-else-if="active === 'persona' && persona" class="card form-stack chat-persona-card" @input="clearSaveFeedback">
           <h2>{{ shared ? "共同人设" : "角色资料" }}</h2>
+          <p v-if="shared">在「QQ 设置 → 回复规则」绑定主号并开启会话记忆，伙伴会兼顾自己的兴趣和你在私聊中说过的喜好，在 B 站搜索视频。你也可以直接问「今天看了什么？」</p>
           <div v-if="shared" class="persona-sharing">
             <p>要让伙伴主动发来视频，请在「养鱼设置」开启定时阅读和「允许分享给 QQ 主号」。</p>
             <ActionButton v-if="!modeEdited" glass :action="() => { active = 'fish-settings' }">设置每日分享</ActionButton>
@@ -315,7 +316,7 @@ const lastActivity = computed(() => {
         </OsGlass>
 
         <template v-else-if="active === 'rules' && rules">
-          <ChatBehaviorSettings v-model="rules" :form-id="rulesFormId"
+          <ChatBehaviorSettings v-model="rules" :form-id="rulesFormId" :shared="!!companion"
             :browser-socket-present="state.browserSocketPresent"
             :triggers="triggers" :busy="busy" :official-text-model="officialTextModel" :contacts="conversations" :account="state.qq.accountId"
             @edit="clearSaveFeedback" @invalid="reportInvalidField" @save="saveRules">

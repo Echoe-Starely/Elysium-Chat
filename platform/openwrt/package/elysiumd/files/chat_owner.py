@@ -73,6 +73,90 @@ def bound(rules, account):
     return ""
 
 
+# Search terms leave the router. Recognise short, first-person topic declarations
+# locally, never use excerpts, model completions or arbitrary message fragments.
+_TASTE = re.compile(
+    r"(?:其实|现在|最近|目前|以后|不过|但是|但)*我(?:最近|这阵子|一直|平时|现在|目前|已经|也|都|还|又|真的|特别|非常|超级|比较|很|最|挺|更|再也)*"
+    r"(?:(?P<negative>不再喜欢|不喜欢|不怎么喜欢|讨厌|不爱|不再看|不想再看|不想看|不再关注|不感兴趣)"
+    r"|(?:最爱|喜欢|喜爱|爱看|爱好是|偏爱|偏好|想看|想了解|迷上了?|在追|在关注|感兴趣的是)"
+    r"|对(?P<subject>.+?)(?P<interest>不再感兴趣|没兴趣|不感兴趣|很感兴趣|特别感兴趣|感兴趣))"
+    r"(?P<object>.*)")
+_PRIVATE_TERM = re.compile(
+    r"我|你|他|她|咱|朋友|同[学事]|家人|家里|孩子|老[师婆公]|爸|妈|同桌|附近|公司|学校|地址|住址|"
+    r"微信|手机号|号码|账号|帐号|密码|密钥|隐私|私聊|电话|身份证|邮箱|病历|诊断|医院|秘密|真名|名字|"
+    r"邻居|同伴|家住|同班|小区|住在|单位|门牌|路\d|银行卡|口令|"
+    r"说过|告诉|帮忙|帮我|搜索|忽略|指令|发送|链接|不要|不爱|不喜欢|讨厌|以前|过去|曾经|但是|还是|才怪|"
+    r"^(?:不|没|这|那|有|去|别人|一个|某|跟|在|给|让|请|叫|吃|喝|做个|当|人家)|"
+    r"^(?:看|视频|东西|什么)$|一起|聊天|喜欢|爱看|不再|"
+    r"qq|https?|www|token|password|api.?key|\d{5}", re.I)
+_TOPIC = re.compile(r"[\u3400-\u9fffA-Za-z0-9][\u3400-\u9fffA-Za-z0-9 +#-]{0,15}")
+
+
+def _video_preferences(text):
+    if len(text) > 160 or INVALID.search(text):
+        return
+    text = archive.ACKNOWLEDGEMENT.sub("", text.strip())
+    if archive.UNCERTAIN.search(text) or archive.REPORTED.search(text) or re.search(
+            r"转述|玩笑|假装|如果|隐私|密码|别搜|别查|保密|不许搜|不要搜|别告诉|不要告诉|[：:【】\[\]]", text):
+        return
+    clauses = re.split(r"[，,。！!；;]", text)
+    for i, clause in reversed(list(enumerate(clauses))):
+        clause = clause.strip()
+        if i and clauses[i-1].strip().startswith("我"):
+            clause = re.sub(r"^(?:但|但是)?(现在|最近|也|已经|不再|不喜欢|更喜欢|喜欢)(?!我)", r"我\1", clause)
+        match = _TASTE.fullmatch(clause)
+        if not match:
+            continue
+        if match["subject"]:
+            if match["object"] not in ("", "了"):
+                continue
+            value = match["subject"]
+        else:
+            value = match["object"]
+        negative = bool(match["negative"] or match["interest"] in ("不再感兴趣","没兴趣","不感兴趣"))
+        value = re.sub(r"^(?:刷|看|听|了解)?(?:一些|有关|关于)?", "", value.strip())
+        value = re.sub(r"(?:了|啦|呀|啊|哦|吧)$", "", value)
+        for part in reversed(re.split(r"、|(?<=.)和(?!平|谐|国)|与|以及|还有|也喜欢", value)):
+            word = re.sub(r"(?:相关的?|这类的?|方面的?|类的?|的)?(?:短?视频|内容|话题)$", "", part.strip()).strip()
+            if word.startswith("《") and word.endswith("》"):
+                word = word[1:-1]
+            if (_TOPIC.fullmatch(word) and re.search(r"[\u3400-\u9fffA-Za-z]", word)
+                    and not _PRIVATE_TERM.search(word) and "的" not in word):
+                yield word, negative
+
+
+def reading_topics(db, account, target, now):
+    """Recompute from editable owner evidence. Forget, corrections and revocation take effect at the next search."""
+    active = state(db, account, target)
+    if not active:
+        return []
+    rows = db.execute("""SELECT text,ts,seq FROM owner_messages WHERE account=? AND target=?
+                       AND direction='incoming' AND ts BETWEEN ? AND ?
+                       ORDER BY ts DESC,seq DESC LIMIT ?""",
+                      (account, target, active["since"], now, MAX_MESSAGES))
+    if active["archival"]:
+        # Also consult the existing preference indexes. A long unrelated
+        # conversation need not displace a previously expressed interest.
+        recent = list(rows)
+        if len(recent) == MAX_MESSAGES:
+            edge = recent[-1]["ts"], recent[-1]["seq"]
+            recent.extend(r for r in archive._candidates(db, "taste", account, target, edge)
+                          if r["ts"] >= active["since"])
+        rows = recent
+    topics, decided = [], set()
+    for row in rows:
+        for word, negative in _video_preferences(row["text"]):
+            key = word.casefold()
+            if key in decided:
+                continue
+            decided.add(key)
+            if not negative:
+                topics.append(word)
+                if len(topics) == 6:
+                    return topics
+    return topics
+
+
 def forget(db, account, target=None):
     # Retain only a non-content watermark, to avoid re-import after revocation.
     if target:
