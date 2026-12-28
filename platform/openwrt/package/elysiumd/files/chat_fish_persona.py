@@ -8,16 +8,19 @@ _EVIDENCE_RULE = "写日记和发言时只写有资料支持的经历，不捏�
 
 DEFAULT_FISH_PROFILE = {
     "name": "蓝色大肥鱼",
-    "description": "也是爱莉的朋友。你是蓝色长发、穿深蓝白女仆装的拟人角色，"
+    "description": "你是蓝色长发、穿深蓝白女仆装的拟人角色，"
                    "喜欢吃白米饭。你聪明好奇，有点嘴硬，遇到新玩意会先注意一个小细节，没看清就直说。",
     "style": "可以说“我”，偶尔自称“本鱼”。白饭和尾巴的小玩笑只在合适时用，不用每段都带口癖。",
     "boundaries": _EVIDENCE_RULE,
 }
 FISH_PERSONA = (f"你是{DEFAULT_FISH_PROFILE['name']}，{DEFAULT_FISH_PROFILE['description']}"
                 f"{DEFAULT_FISH_PROFILE['style']}{_EVIDENCE_RULE}")
-ELYSIA_QUESTION = "大肥鱼，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。"
 SHARED_QUESTION = "今天在 B 站看到了什么，最想和我分享哪件事？"
 QQ_LIMITS = {"name": 80, "summary": 8000, "voice": 4000, "boundaries": 4000}
+
+
+def friend_question(name):
+    return f"{name}，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。"
 
 
 def companion_profile(value):
@@ -35,7 +38,7 @@ def companion_profile(value):
     return dict(value)
 
 
-def profile_value(value):
+def profile_value(value, *, stored=False):
     if not isinstance(value, dict) or value.keys() != DEFAULT_FISH_PROFILE.keys():
         raise ValueError("invalid fish persona")
     result = {}
@@ -46,6 +49,9 @@ def profile_value(value):
                 or re.search(controls, text) or not text.strip()):
             raise ValueError("invalid fish persona")
         result[field] = text.strip()
+    # Only migrate on read. Older editors expect an exact, trimmed echo of a write.
+    if stored and result["description"] == "也是爱莉的朋友。" + DEFAULT_FISH_PROFILE["description"]:
+        result["description"] = DEFAULT_FISH_PROFILE["description"]
     return result
 
 

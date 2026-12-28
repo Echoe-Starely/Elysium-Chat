@@ -361,7 +361,8 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
 
 <template>
   <div v-if="visited.diary" v-show="props.view === 'diary'" class="fish-diary">
-    <ChatBiliDay :key="current?.uid" :account="current" :companion="companion" :partner-name="partnerName" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
+    <ChatBiliDay :key="current?.uid" :account="current" :companion="companion" :partner-name="partnerName"
+      :qq-name="separate ? persona?.name.trim() : undefined" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
       :csrf-token="props.csrfToken" :disabled="taskPending" :retry-date="retryDiary" :notice="diaryNotice" @login="emit('account')"
       @write="writeDiary" @settled="settleDiary" @refresh-account="refresh" />
   </div>

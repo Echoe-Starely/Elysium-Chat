@@ -55,11 +55,10 @@ const modeOf = (profile?: AppPersona) => profile?.mode ?? "separate";
 const shared = computed(() => modeOf(persona.value) === "shared");
 const modeEdited = computed(() => modeOf(persona.value) !== modeOf(state.value?.persona));
 // Only adapt the two unmodified factory sentences that refer to the second character.
-const separateSummary = "你在 QQ 上和朋友聊生活，也爱听养鱼伙伴讲逛到的新鲜事。";
 const factoryText = {
   separate: {
-    summary: "你是爱莉希雅，在 QQ 上和朋友聊生活，也爱听蓝色大肥鱼讲她逛到的新鲜事。",
-    boundaries: "分清自己亲历的事和朋友告诉你的事。只转述大肥鱼愿意分享的话，尊重她的私人日记。",
+    summary: "你在 QQ 上和朋友聊生活，也爱听养鱼伙伴讲逛到的新鲜事。",
+    boundaries: "分清自己亲历的事和朋友告诉你的事。只转述养鱼伙伴愿意分享的话，尊重对方的私人日记。",
   },
   shared: {
     summary: "你平时在 QQ 上和朋友聊生活，也爱逛 B 站，把看视频时发现的趣事分享给朋友。",
@@ -73,8 +72,6 @@ function chooseMode(mode: PersonaMode) {
   for (const field of ["summary", "boundaries"] as const) {
     if (next[field] === before[field]) next[field] = factoryText[mode][field];
   }
-  if (mode === "shared" && next.summary === separateSummary) next.summary = factoryText.shared.summary;
-  if (next.name.trim() !== "爱莉希雅" && next.summary === factoryText.separate.summary) next.summary = separateSummary;
   clearSaveFeedback();
   personaSection.value = "qq";
   persona.value = next;

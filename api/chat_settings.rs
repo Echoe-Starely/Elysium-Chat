@@ -216,6 +216,24 @@ impl Persona {
         self.mode == PersonaMode::Shared
     }
 
+    // Only migrate complete factory fields. Users may have written these names in their own text.
+    pub fn upgrade_factory_text(&mut self) {
+        if self.summary == "你是爱莉希雅，在 QQ 上和朋友聊生活，也爱听蓝色大肥鱼讲她逛到的新鲜事。" {
+            self.summary = if self.shared() {
+                "你平时在 QQ 上和朋友聊生活，也爱逛 B 站，把看视频时发现的趣事分享给朋友。".into()
+            } else {
+                defaults().persona.summary
+            };
+        }
+        if self.boundaries == "分清自己亲历的事和朋友告诉你的事。只转述大肥鱼愿意分享的话，尊重她的私人日记。" {
+            self.boundaries = if self.shared() {
+                "只分享自己确实看到的内容，分清事实和感想，保留私人日记里的想法。".into()
+            } else {
+                defaults().persona.boundaries
+            };
+        }
+    }
+
     pub fn valid(&self) -> bool {
         text(&self.name, 80)
             && (!self.shared() || (!self.name.trim().is_empty()
@@ -263,7 +281,7 @@ impl Contacts {
 }
 impl Settings {
     #[cfg(any(target_os = "linux", test))]
-    fn upgrade_wake_words(mut self) -> Self {
+    fn upgrade_settings(mut self) -> Self {
         let words = &mut self.rules.wake_words;
         if !self.semicolon_wake_words && !words.contains([';', '；']) {
             let mut old = Vec::new();
@@ -285,6 +303,7 @@ impl Settings {
         if [&self.persona.name, &self.persona.summary, &self.persona.voice, &self.persona.boundaries].iter().all(|s| s.trim().is_empty()) {
             self.persona = defaults().persona;
         }
+        self.persona.upgrade_factory_text();
         self.semicolon_wake_words = true;
         self
     }
@@ -323,7 +342,7 @@ pub(super) fn migrate(mut old: Value, key: String) -> io::Result<Settings> {
     }
     settings.api_key = key;
     settings.semicolon_wake_words = false;
-    Ok(settings.upgrade_wake_words())
+    Ok(settings.upgrade_settings())
 }
 
 static PREVIEW: OnceLock<Mutex<Settings>> = OnceLock::new();
@@ -332,6 +351,29 @@ static PREVIEW_REPLY: Mutex<ReplyPreference> = Mutex::new(ReplyPreference::Unset
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_names_are_removed_only_from_untouched_factory_fields() {
+        let mut cfg = defaults();
+        cfg.persona.name = "小葵".into();
+        cfg.persona.summary = "你是爱莉希雅，在 QQ 上和朋友聊生活，也爱听蓝色大肥鱼讲她逛到的新鲜事。".into();
+        cfg.persona.boundaries = "分清自己亲历的事和朋友告诉你的事。只转述大肥鱼愿意分享的话，尊重她的私人日记。".into();
+        let mut custom = cfg.clone();
+        custom.persona.summary.push_str("这是我写的设定。");
+        let summary = custom.persona.summary.clone();
+        let updated = custom.upgrade_settings();
+        assert_eq!(updated.persona.summary, summary);
+        assert_eq!(updated.persona.boundaries, defaults().persona.boundaries);
+        for mode in [PersonaMode::Separate, PersonaMode::Shared] {
+            cfg.persona.mode = mode;
+            let migrated = cfg.clone().upgrade_settings();
+            let profile = &migrated.worker_config()["persona"];
+            assert_eq!(profile["name"], "小葵");
+            assert!(!profile.to_string().contains("大肥鱼"));
+            assert!(!profile.to_string().contains("爱莉"));
+            assert_eq!(profile["summary"].as_str().unwrap().contains("养鱼伙伴"), mode == PersonaMode::Separate);
+        }
+    }
 
     #[test]
     fn long_term_storage_requires_an_authorized_pair_and_explicit_consent() {
@@ -433,10 +475,10 @@ mod tests {
             let mut cfg = defaults();
             cfg.semicolon_wake_words = false;
             cfg.rules.wake_words = old.to_owned();
-            let mut saved = cfg.upgrade_wake_words();
+            let mut saved = cfg.upgrade_settings();
             assert_eq!(saved.rules.wake_words, expected);
             saved.rules.wake_words = "literal,comma".into();
-            assert_eq!(saved.upgrade_wake_words().rules.wake_words, "literal,comma");
+            assert_eq!(saved.upgrade_settings().rules.wake_words, "literal,comma");
         }
     }
 }
@@ -476,7 +518,7 @@ impl Store {
             Self::Disk(dir) => {
                 use crate::system_update_install::read_app_record;
                 if let Some(bytes) = read_app_record(dir, c"settings.json", 192 * 1024)? {
-                    return Ok(serde_json::from_slice::<Settings>(&bytes)?.upgrade_wake_words());
+                    return Ok(serde_json::from_slice::<Settings>(&bytes)?.upgrade_settings());
                 }
                 let old = read_app_record(dir, c"chat-state.json", 2 * 1024 * 1024)?;
                 let key = String::from_utf8(

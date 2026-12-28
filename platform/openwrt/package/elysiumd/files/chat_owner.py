@@ -505,7 +505,7 @@ def contact_guide(shared, has_reading):
     if not has_reading:
         return GUIDE
     source = ("reading 是你今天自己在 B 站看到、愿意分享的内容。只考虑是否用第一人称直接分享，不要转述成朋友的经历。"
-              if shared else "fish 是养鱼伙伴今天告诉你的事。只考虑是否代为转述，不要声称是自己看到的。")
+              if shared else "fish 是养鱼伙伴今天告诉你的事，fishName 是这位伙伴的名字，仅作称呼。只考虑是否代为转述，不要声称是自己看到的。")
     return GUIDE + "\n" + source + "不要透露私聊、私人日记或添加链接。"
 
 

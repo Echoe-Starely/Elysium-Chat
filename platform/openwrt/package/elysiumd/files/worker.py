@@ -1842,7 +1842,7 @@ class Worker:
             day["earlierTitles"] = [v["title"][:60] for v in videos[5:]]
         return day
 
-    async def review_contact(self, config, account, target, allowed, current, discovery=None):
+    async def review_contact(self, config, account, target, allowed, current, discovery=None, fish_name=None):
         rules = config["rules"]
         b = rules["behavior"]
         # Close the gap between the periodic inbox poll and an unattended review.
@@ -1857,6 +1857,8 @@ class Worker:
         shared = config["persona"].get("mode") == "shared"
         if discovery is not None:
             material["reading" if shared else "fish"] = discovery
+            if not shared and fish_name:
+                material["fishName"] = fish_name
         guide = owner.contact_guide(shared, discovery is not None)
         messages = prompt(config,json.dumps(material, ensure_ascii=False),[])
         if messages[0]["role"] == "system":
@@ -1911,6 +1913,10 @@ class Worker:
     async def review_fish(self, data):
         account, target = qqid(data["accountId"]), qqid(data["targetId"])
         day, answer = data["day"],data["answer"]
+        fish_name = data.get("fishName")
+        if fish_name is not None and (not isinstance(fish_name, str) or not fish_name.strip()
+                                      or len(fish_name) > 40 or re.search(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]", fish_name)):
+            raise ValueError("invalid reader name")
         if not account or not target or not isinstance(answer,str) or not 1<=len(answer)<=1600:
             raise ValueError("invalid public reply")
         stamp = self.contact_stamp(account,target)
@@ -1922,7 +1928,7 @@ class Worker:
         self.reviewing_fish = True
         self.fish_ticket = None
         try:
-            result = await self.review_contact(self.config,account,target,True,current,answer)
+            result = await self.review_contact(self.config,account,target,True,current,answer,fish_name)
             if not current():
                 return later
             if result["action"]=="send":

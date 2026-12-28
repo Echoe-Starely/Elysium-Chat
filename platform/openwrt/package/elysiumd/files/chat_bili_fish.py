@@ -397,7 +397,7 @@ class FishStore:
         if saved is None:
             return DEFAULT_FISH_PROFILE.copy()
         try:
-            return profile_value(saved)
+            return profile_value(saved, stored=True)
         except ValueError:
             raise FishError("bili_storage") from None
 
@@ -501,7 +501,7 @@ class BiliFish:
         self.model_call, self.now = model_call, now
         self.frames = frames
         self.publish = publish
-        self.diary = FishDiary(store)
+        self.diary = FishDiary(store, self._saved_fish_name)
         self.active = None
         self.reading_started_at = None
         self.model_retry = None
@@ -518,16 +518,21 @@ class BiliFish:
             return job["stage"]
         return None
 
-    def overview(self, uid):
-        stage = self.active_stage(uid)
-        summary = {"stage": stage} if stage is not None else {}
-        # Avoid reading the whole profile on every status poll.
+    def _saved_fish_name(self):
+        # The overview and relay both poll. Invalidate only on a successful profile operation.
         if self._profile_name is None:
             try:
                 self._profile_name = self.store.profile()["name"]
             except FishError:
-                return summary
-        summary["fishName"] = self._profile_name
+                return None
+        return self._profile_name
+
+    def overview(self, uid):
+        stage = self.active_stage(uid)
+        summary = {"stage": stage} if stage is not None else {}
+        name = self._saved_fish_name()
+        if name:
+            summary["fishName"] = name
         return summary
 
     def _account(self, uid):
@@ -608,7 +613,7 @@ class BiliFish:
             backlog.discard(day)
         return None, ""
 
-    def _start_diary(self, state, model, day, request_id, companion=None):
+    def _start_diary(self, state, model, day, request_id, companion=None, questioner=None):
         model_endpoint(model)
         uid = state["uid"]
         previous = state["job"]["requestId"]
@@ -616,7 +621,8 @@ class BiliFish:
             self.store.put(uid, "request-" + previous, True)
         state["job"] = _job("running", request_id, "diary", trigger="diary")
         self.store.put(uid, "state", state)
-        self.active = (uid, asyncio.create_task(self._run(state, model, diary_day=day, companion=companion)), state)
+        task = self._run(state, model, diary_day=day, companion=companion, questioner=questioner)
+        self.active = (uid, asyncio.create_task(task), state)
 
     def public_today(self, data):
         if data != {"op": "today"}:
@@ -672,6 +678,12 @@ class BiliFish:
         if op in ("run", "tick", "draft", "diaryrun") and "companion" in data:
             required[op].add("companion")
             companion = companion_profile(data["companion"])
+        questioner = None
+        if op in ("tick", "diaryrun") and companion is None and "questioner" in data:
+            required[op].add("questioner")
+            questioner = data["questioner"]
+            if not _clean(questioner, 80) or questioner != questioner.strip():
+                raise ValueError("invalid diary questioner")
         topics = []
         if op in ("run", "tick") and companion and "readingScope" in data:
             if not _valid_scope(data["readingScope"]):
@@ -772,7 +784,7 @@ class BiliFish:
                     if diary_request != data["requestId"]:
                         return {"status": "idle"}
                     try:
-                        self._start_diary(state, data["model"], diary_day, diary_request, companion)
+                        self._start_diary(state, data["model"], diary_day, diary_request, companion, questioner)
                     except FishError as error:
                         if error.code != "model_required":
                             raise
@@ -868,7 +880,7 @@ class BiliFish:
             if not self.diary.pending(uid, day, state["settings"]["thoughts"]):
                 self.store.put(uid, "request-" + request_id, True)
                 return self._public(state, now)
-            self._start_diary(state, data["model"], day, request_id, companion)
+            self._start_diary(state, data["model"], day, request_id, companion, questioner)
             return self._public(state, now)
         if op == "draft":
             row = next((r for r in state["records"] if r["bvid"] == data["bvid"]), None)
@@ -1387,14 +1399,14 @@ class BiliFish:
             await self._finish_reading(state, model, record, profile)
         return record["status"] != "no_evidence"
 
-    async def _write_diary(self, state, model, day, profile):
+    async def _write_diary(self, state, model, day, profile, questioner):
         def can_settle():
             return self._diary_status(day, int(self.now())) == "ready"
 
         if can_settle() and self.diary.pending(state["uid"], day, state["settings"]["thoughts"]):
             self._progress(state, "diary")
             await self.diary.generate(state, day, model, self.model_call, self._verify_account, profile,
-                                      can_settle=can_settle)
+                                      can_settle=can_settle, questioner=questioner)
 
     async def _draft(self, state, model, record, profile, *, review_comment=False):
         uid, request = state["uid"], state["job"]["requestId"]
@@ -1449,7 +1461,7 @@ class BiliFish:
                 raise failure
             receipt["initial"] = receipt["reason"]
 
-    async def _run(self, state, model, *, preview=None, diary_day=None, companion=None, owner_topics=()):
+    async def _run(self, state, model, *, preview=None, diary_day=None, companion=None, owner_topics=(), questioner=None):
         job = state["job"]
         reading = state.get("resume")
         report = _reading_report(self.store, state["uid"], job) if reading and reading["resumes"] else None
@@ -1462,7 +1474,7 @@ class BiliFish:
         try:
             profile = companion if companion is not None else self.store.profile()
             if diary_day is not None:
-                await self._write_diary(state, model, diary_day, profile)
+                await self._write_diary(state, model, diary_day, profile, questioner)
                 job.update(status="done", stage="idle")
                 return
             if preview is not None:

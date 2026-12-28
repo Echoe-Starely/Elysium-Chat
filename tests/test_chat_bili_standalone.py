@@ -11,7 +11,7 @@ FILES = Path(__file__).resolve().parents[1] / "platform/openwrt/package/elysiumd
 sys.path.insert(0, str(FILES))
 from chat_bili_fish import BEIJING, BiliFish, FishStore, day_at
 from chat_bili_fish_model import FishError
-from chat_fish_persona import DEFAULT_FISH_PROFILE, ELYSIA_QUESTION, SHARED_QUESTION
+from chat_fish_persona import DEFAULT_FISH_PROFILE, SHARED_QUESTION, friend_question
 from chat_fish_relay import compose
 from chat_owner import contact_guide
 
@@ -60,6 +60,55 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.store, "read", side_effect=OSError):
             self.assertEqual(restarted.overview(UID), {})
         self.assertEqual(restarted.overview(UID), {"fishName": "鲸鲸"})
+
+    def test_only_the_original_factory_description_loses_the_fixed_friend_name(self):
+        description = "也是爱莉的朋友。" + DEFAULT_FISH_PROFILE["description"]
+        profile = dict(DEFAULT_FISH_PROFILE, name="鲸鲸", description=description)
+        app = self.restart()
+        self.assertEqual(app.operate(dict(op="persona", profile=profile))["profile"], profile)
+        self.assertEqual(app.operate(dict(op="persona"))["profile"], dict(DEFAULT_FISH_PROFILE, name="鲸鲸"))
+        profile["description"] += "爱莉和大肥鱼是我的朋友。"
+        self.assertEqual(app.operate(dict(op="persona", profile=profile))["profile"], profile)
+
+    async def test_dialogue_uses_saved_names_without_rewriting_the_diary_or_sharing_the_private_text(self):
+        app = self.restart()
+        app.operate(dict(op="persona", profile=dict(DEFAULT_FISH_PROFILE, name="鲸鲸")))
+        app.operate(dict(op="diaryclock", time="09:00"))
+        app.operate(dict(op="run", uid=UID, requestId="a"*32, model=MODEL))
+        await app.active[1]
+        passage = dict(text="A tree.", refs=[dict(id=0, evidenceIndex=0)])
+        self.model.side_effect = [dict(summary=passage, publicDiary=passage, reply=passage),
+                                  dict(privateDiary=passage)]
+        job = dict(op="diaryrun", uid=UID, requestId="b"*32, model=MODEL)
+        for bad in ["", " a", "x\ny", "长"*81, None, {}]:
+            with self.assertRaises(ValueError):
+                app.operate(dict(job, questioner=bad))
+        with self.assertRaises(ValueError):
+            app.operate(dict(job, questioner="小葵", companion=COMPANION))
+        app.operate(dict(job, questioner="小葵"))
+        await app.active[1]
+        _, prompt, material = self.model.await_args_list[2].args
+        self.assertEqual(material["questioner"], "小葵")
+        self.assertEqual(material["question"], "鲸鲸，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。")
+        self.assertIn("鲸鲸", prompt)
+        self.assertNotIn("爱莉", str(self.model.await_args_list))
+        self.assertNotIn("大肥鱼", str(self.model.await_args_list))
+        self.assertNotIn("小葵", str(self.model.await_args_list[3]))
+        old = app.public_today({"op":"today"})
+        self.assertEqual(old["question"], material["question"])
+        self.assertNotIn("questioner", old)
+        app.operate(dict(op="persona", profile=dict(DEFAULT_FISH_PROFILE, name="小蓝")))
+        for current in [app, self.restart()]:
+            public = current.public_today({"op":"today"})
+            self.assertEqual(public, dict(old, question=friend_question("小蓝")))
+            diary = current.operate(dict(op="diary", uid=UID))
+            self.assertEqual(diary["question"], public["question"])
+            self.assertEqual(diary["reply"]["text"], "A tree.")
+        generate = AsyncMock(return_value={"text":"朋友说树长新叶了。"})
+        await compose(dict(persona=dict(COMPANION, mode="separate", name="小葵"), model=MODEL,
+                           question=public["question"], answer=public["reply"]["text"]), generate)
+        self.assertIn("小葵", generate.await_args.args[1])
+        self.assertEqual(generate.await_args.args[2]["question"], friend_question("小蓝"))
 
     async def test_same_partner_reads_writes_and_shares_after_restart_without_overwriting_fish(self):
         app = self.restart()
@@ -155,7 +204,7 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         app.operate(dict(op="diaryrun", uid=UID, requestId="b"*32, model=MODEL, companion=COMPANION))
         await app.active[1]
         day = app.public_today({"op":"today"})
-        self.assertEqual(day["question"], ELYSIA_QUESTION)
+        self.assertEqual(day["question"], friend_question(DEFAULT_FISH_PROFILE["name"]))
         self.assertNotIn("companion", day)
         self.assertEqual(day["reply"]["refs"], [VIDEO])
         self.assertNotIn("小禾", self.model.await_args_list[2].args[1])
@@ -170,9 +219,9 @@ class ReadingIsolation(unittest.IsolatedAsyncioTestCase):
         self.assertIn("第一人称", contact_guide(True, True))
         self.assertNotIn("转述", contact_guide(True, False))
         with self.assertRaises(ValueError):
-            await compose(dict(data, question=ELYSIA_QUESTION), generate)
+            await compose(dict(data, question=friend_question("鲸鲸")), generate)
         legacy = {k:v for k,v in COMPANION.items() if k != "mode"}
-        await compose(dict(data, persona=legacy, question=ELYSIA_QUESTION), generate)
+        await compose(dict(data, persona=legacy, question=friend_question("鲸鲸")), generate)
         self.assertIn("fishReply", generate.await_args.args[2])
         self.assertIn("不要说自己看了视频", generate.await_args.args[1])
         self.assertIn("转述", contact_guide(False, True))

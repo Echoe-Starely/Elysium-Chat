@@ -375,18 +375,19 @@ mod native {
         if !evening {
             return Ok(());
         }
-        // Review outside both locks. Only today's published reply crosses to QQ.
+        // Review outside both locks. Only the public reply and its reader name cross to QQ.
         // All owner evidence stays inside the QQ worker and its chosen model.
         let session = Managed(source);
         let result = if review {
             let Some(to) = recipient(&cfg) else {
                 return Ok(());
             };
-            let reviewed: Result<Value, Fault> = session.request(
-                "fish-review",
-                json!({"accountId":to.account,"targetId":to.owner,"day":day.day,"answer":day.answer,
-                       "mode":cfg.persona.mode}),
-            );
+            let mut request = json!({"accountId":to.account,"targetId":to.owner,"day":day.day,
+                                     "answer":day.answer,"mode":cfg.persona.mode});
+            if !cfg.persona.shared() {
+                request["fishName"] = json!(bili_fish::question_reader(&day.question));
+            }
+            let reviewed: Result<Value, Fault> = session.request("fish-review", request);
             Some(reviewed.unwrap_or(Value::Null))
         } else {
             None

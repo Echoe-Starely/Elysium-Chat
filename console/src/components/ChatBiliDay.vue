@@ -6,7 +6,7 @@ import OsTabs from "./OsTabs.vue";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
 import { biliDiaryGateway, fishMessages, publicationLabels, validFishDate, type DiaryPart, type FishDiary, type FishReady } from "../services/chatBiliFish";
 
-const props = defineProps<{ account?: FishReady; companion?: string; partnerName: string; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
+const props = defineProps<{ account?: FishReady; companion?: string; partnerName: string; qqName?: string; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
 const emit = defineEmits<{ write: [date: string]; settled: [date: string]; refreshAccount: []; login: [] }>();
 const transport = createChatRequest({ csrfTokenProvider: () => props.csrfToken ?? null });
 const request = biliDiaryGateway(transport);
@@ -41,6 +41,13 @@ const author = computed(() => {
     return day.companion;
   }
   return shownDate.value === today.value ? props.companion : undefined;
+});
+const readerName = computed(() => author.value || (props.companion ? "养鱼伙伴" : props.partnerName));
+const question = computed(() => {
+  const text = entry.value?.question;
+  // Older workers supplied a fixed greeting. Leave all other historical text intact.
+  const greeting = "，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。";
+  return text === "大肥鱼" + greeting ? readerName.value + greeting : text;
 });
 const waiting = computed(() => entry.value?.diaryStatus);
 const diaryWait = computed(() => {
@@ -270,11 +277,11 @@ const canWrite = computed(() => {
               <p v-if="diaryWait" class="day-status" role="status">{{ diaryWait }}</p>
               <template v-else-if="entry?.reply">
                 <section v-if="!author" class="dialogue-turn">
-                  <h3>爱莉希雅</h3>
-                  <p class="journal-prose">{{ entry.question }}</p>
+                  <h3>{{ qqName || "QQ 伙伴" }}</h3>
+                  <p class="journal-prose">{{ question }}</p>
                 </section>
                 <section class="dialogue-turn">
-                  <h3>{{ author || (companion ? "养鱼伙伴" : partnerName) }}</h3>
+                  <h3>{{ readerName }}</h3>
                   <p class="journal-prose">{{ entry.reply.text }}</p>
                 </section>
                 <button class="text-action" type="button" aria-haspopup="dialog" @click="showSources(entry.reply)">{{ author ? "查看视频来源" : "查看对话来源" }}</button>
@@ -502,7 +509,7 @@ const canWrite = computed(() => {
 .fish-day .text-action:hover { text-decoration: underline; text-underline-offset: .22em; }
 .reading-content > .text-action { margin-top: 12px; }
 .dialogue-turn + .dialogue-turn { margin-top: 23px; }
-.dialogue-turn h3 { margin-bottom: 4px; color: var(--journal-link); font-size: 15px; font-weight: 700; }
+.dialogue-turn h3 { margin-bottom: 4px; color: var(--journal-link); font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
 .day-operations { padding: 0 clamp(23px, 4vw, 52px) 24px; }
 .day-operations p { margin-top: 7px; }
 .day-loading { padding: 25px; }

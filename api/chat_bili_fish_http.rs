@@ -363,6 +363,11 @@ fn apply_reading_config(request: &mut Value, cfg: &super::Settings) {
         super::reading_memory::attach(request, cfg, |owner| {
             super::Managed(RuntimeSource::Openwrt).request("reading-topics", owner).ok()
         });
+    } else if matches!(request["op"].as_str(), Some("tick" | "diaryrun"))
+        && valid_text(&cfg.persona.name, 80)
+    {
+        // A separate diary needs only the questioner's display name, never the QQ profile.
+        request["questioner"] = serde_json::json!(cfg.persona.name.trim());
     }
 }
 
@@ -456,6 +461,14 @@ pub(super) fn saved_model(cfg: &super::Settings) -> Option<Value> {
         return None;
     }
     Some(serde_json::json!({"baseUrl":model.base_url, "model":model.model, "apiKey":key}))
+}
+
+// The only variable part of a separate diary greeting is the saved reader name.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn question_reader(question: &str) -> Option<&str> {
+    question
+        .strip_suffix("，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。")
+        .filter(|name| *name == name.trim() && valid_text(name, 40))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -867,7 +880,6 @@ mod projection {
         }
     }
 
-    const QUESTION: &str = "大肥鱼，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。";
     const SHARED_QUESTION: &str = "今天在 B 站看到了什么，最想和我分享哪件事？";
     const MAX_DAILY_SOURCES: usize = 36;
 
@@ -914,7 +926,7 @@ mod projection {
             valid_date(&self.date)
                 && match &self.companion {
                     Some(name) => self.question == SHARED_QUESTION && valid_text(name, 80),
-                    None => self.question == QUESTION,
+                    None => question_reader(&self.question).is_some(),
                 }
                 && self.count <= MAX_DAILY_SOURCES
                 && self.sources.len() == self.count
@@ -1237,6 +1249,13 @@ mod tests {
             "privateDiary":{"text":"仅自己可见","refs":[bv]}});
         let admin = projection::reply(&op, sample.clone()).unwrap();
         assert_eq!(admin["privateDiary"]["text"], "仅自己可见");
+        let mut renamed = sample.clone();
+        renamed["question"] = json!("鲸鲸，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。");
+        assert_eq!(projection::reply(&op, renamed.clone()).unwrap()["question"], renamed["question"]);
+        for invalid in ["", " ", "aa\nbb", &"鲸".repeat(41)] {
+            renamed["question"] = json!(format!("{invalid}，今天在 B 站看到了什么？挑一件你最想和我聊的事吧。"));
+            assert!(projection::reply(&op, renamed.clone()).is_err());
+        }
         let mut daytime = sample.clone();
         daytime["diaryStatus"] = json!("collecting");
         assert!(projection::reply(&op, daytime.clone()).is_err());
@@ -1463,6 +1482,14 @@ mod tests {
         cfg.api_key = "fixture-key".into();
         cfg.contacts.friends = "202202".into();
         cfg.rules.instructions = "QQ_ONLY".into();
+        cfg.persona.name = " 小葵 ".into();
+        cfg.persona.summary = "QQ_ONLY".into();
+        let mut diary = json!({"op":"diaryrun","uid":"12","requestId":ID});
+        apply_reading_config(&mut diary, &cfg);
+        assert_eq!(diary["questioner"], "小葵");
+        assert!(!diary.to_string().contains("QQ_ONLY"));
+        assert!(diary.get("companion").is_none());
+        assert!(!operation(json!({"op":"diaryrun","uid":"12","requestId":ID,"questioner":"名字"})));
         cfg.persona.mode = super::super::settings::PersonaMode::Shared;
         cfg.persona.name = "小禾".into();
         cfg.persona.summary = "树".repeat(8000);
@@ -1482,6 +1509,7 @@ mod tests {
                     return Ok(json!({"status":"due","uid":"12","requestId":ID}));
                 }
                 assert_eq!(request["companion"], run["companion"]);
+                assert!(request.get("questioner").is_none());
                 Ok(json!({"status":"started"}))
             },
             || Ok(reopened),
@@ -1513,6 +1541,7 @@ mod tests {
         let mut cfg = super::super::settings::defaults();
         cfg.model.model = "fixture".into();
         cfg.api_key = "example".into();
+        cfg.persona.name = "小葵".into();
         let model = saved_model(&cfg).unwrap();
         schedule_tick(
             |request| {
@@ -1530,7 +1559,7 @@ mod tests {
             sent,
             [
                 json!({"op":"due"}),
-                json!({"op":"tick","uid":"12","requestId":ID,"model":model})
+                json!({"op":"tick","uid":"12","requestId":ID,"model":model,"questioner":"小葵"})
             ]
         );
         for (reply, valid) in [

@@ -372,6 +372,7 @@ fn update(
             if !v.valid() {
                 return Err(fail(422,"persona_invalid","角色名称最多 80 字，角色简介最多 8000 字，表达方式和边界各最多 4000 字。"));
             }
+            v.upgrade_factory_text();
             cfg.persona = v;
         }
         "rules" => {
