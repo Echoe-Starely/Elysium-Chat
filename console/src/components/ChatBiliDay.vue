@@ -3,11 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import ActionButton from "./ActionButton.vue";
 import OsGlass from "./OsGlass.vue";
 import OsTabs from "./OsTabs.vue";
-import cover from "./fish-writing-scene.webp";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
 import { biliDiaryGateway, fishMessages, publicationLabels, validFishDate, type DiaryPart, type FishDiary, type FishReady } from "../services/chatBiliFish";
 
-const props = defineProps<{ account?: FishReady; companion?: string; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
+const props = defineProps<{ account?: FishReady; companion?: string; partnerName: string; csrfToken?: string | null; active: boolean; biliIdle: boolean; biliError: string; diaryTime: string; disabled: boolean; retryDate: string; notice: string }>();
 const emit = defineEmits<{ write: [date: string]; settled: [date: string]; refreshAccount: []; login: [] }>();
 const transport = createChatRequest({ csrfTokenProvider: () => props.csrfToken ?? null });
 const request = biliDiaryGateway(transport);
@@ -35,6 +34,7 @@ const beijingDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai",
 const chineseDay = new Intl.DateTimeFormat("zh-CN", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric", weekday: "long" });
 const today = computed(() => props.account?.quota?.date || serverDate.value || beijingDay.format(new Date()));
 const shownDate = computed(() => selectedDate.value || entry.value?.date || today.value);
+// The heading uses today's profile. Each entry keeps the author and format it was written with.
 const author = computed(() => {
   const day = entry.value;
   if (day?.companion || day?.reply || day?.summary || day?.publicDiary || (day?.pending === false && day.count)) {
@@ -217,7 +217,7 @@ const canWrite = computed(() => {
   <section class="fish-day" :aria-labelledby="id + '-title'" :style="{ '--journal-type-size': articleSize + 'px' }">
     <header class="day-stage">
       <div class="day-stage-content">
-        <h1 :id="id + '-title'">{{ author || "大肥鱼" }}的一天</h1>
+        <h1 :id="id + '-title'">{{ partnerName }}的一天</h1>
         <div class="day-date">
           <time :datetime="shownDate">{{ formatDay(shownDate) }}</time>
           <button type="button" class="pill calendar-launch" aria-haspopup="dialog" :aria-controls="id + '-calendar'" @click="showCalendar">
@@ -225,11 +225,8 @@ const canWrite = computed(() => {
             翻日历
           </button>
         </div>
-        <OsGlass v-if="coverQuote" as="blockquote" class="daily-line" tint="#112142" :opacity="56" :blur="13" :optical="false">
-          <p>「{{ coverQuote }}」</p>
-        </OsGlass>
       </div>
-      <img class="day-art" :src="cover" width="2172" height="724" :alt="author ? '蓝发女孩坐在书桌前写日记' : '大肥鱼坐在书桌后的椅子上，低头在摊开的手记上写字'" fetchpriority="high">
+      <blockquote v-if="coverQuote" class="daily-line">「{{ coverQuote }}」</blockquote>
     </header>
 
     <div v-if="entry" class="journal-spread">
@@ -277,12 +274,12 @@ const canWrite = computed(() => {
                   <p class="journal-prose">{{ entry.question }}</p>
                 </section>
                 <section class="dialogue-turn">
-                  <h3>{{ author || "大肥鱼" }}</h3>
+                  <h3>{{ author || (companion ? "养鱼伙伴" : partnerName) }}</h3>
                   <p class="journal-prose">{{ entry.reply.text }}</p>
                 </section>
                 <button class="text-action" type="button" aria-haspopup="dialog" @click="showSources(entry.reply)">{{ author ? "查看视频来源" : "查看对话来源" }}</button>
               </template>
-              <p v-else class="day-status">{{ author ? "这一天还没有可分享的视频。" : entry?.count && entry.pending === false ? "这天大肥鱼没有留下公开答话。" : "这一天还没有基于公开阅读的对话。" }}</p>
+              <p v-else class="day-status">{{ author ? "这一天还没有可分享的视频。" : entry?.count && entry.pending === false ? "这天没有留下公开答话。" : "这一天还没有基于公开阅读的对话。" }}</p>
             </div>
           </template>
         </OsTabs>
@@ -323,7 +320,7 @@ const canWrite = computed(() => {
         <ActionButton glass class="self-start" :action="() => read()">重新读取日记</ActionButton>
       </template>
       <template v-else-if="biliIdle">
-        <p>登录哔哩哔哩后，可以查看{{ companion || "大肥鱼" }}的阅读日记。</p>
+        <p>登录哔哩哔哩后，可以查看{{ partnerName }}的阅读日记。</p>
         <ActionButton glass class="self-start" :action="() => emit('login')">前往账号登录</ActionButton>
       </template>
       <p v-else role="status">正在读取这一天的日记…</p>
@@ -394,7 +391,6 @@ const canWrite = computed(() => {
   --journal-link: #31569d;
   --journal-divider: #d6dceb;
   --journal-shadow: #28325225;
-  --cover-ink: #151b36;
   position: relative;
   min-width: 0;
 }
@@ -407,75 +403,46 @@ const canWrite = computed(() => {
   --journal-divider: #47516b;
   --journal-shadow: #0507115e;
 }
-.day-stage {
-  position: relative;
-  isolation: isolate;
+.day-stage { margin-bottom: 22px; }
+.day-stage-content {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: clamp(326px, 26vw, 390px);
-  padding: 38px clamp(25px, 5.4vw, 74px) 60px;
-  overflow: hidden;
-  border-radius: 30px;
-  background-color: var(--cover-ink);
-  color: #fbfcff;
+  justify-content: space-between;
+  gap: 8px 24px;
 }
-.day-art {
-  position: absolute;
-  z-index: -2;
-  inset: 0 0 auto auto;
-  width: auto;
-  max-width: none;
-  height: 100%;
-}
-.day-stage::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  inset: 0;
-  background: linear-gradient(90deg, var(--cover-ink) 9%, #151b36e8 32%, #151b3659 53%, transparent 73%);
-}
-.day-stage-content { position: relative; min-width: 0; max-width: 55%; }
 .day-stage h1 {
+  min-width: 0;
+  margin: 0;
   overflow-wrap: anywhere;
-  font-size: clamp(44px, 5.5vw, 72px);
-  line-height: 1.14;
+  text-wrap: balance;
+  font-size: clamp(28px, 3.6vw, 40px);
+  line-height: 1.25;
   font-weight: 720;
-  letter-spacing: -.035em;
 }
-.day-date { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 13px; margin-top: 9px; }
-.day-date time { color: #d9e4ff; font-size: 15px; font-variant-numeric: tabular-nums; }
+.day-date { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 13px; }
+.day-date time { color: var(--os-muted); font-size: 15px; font-variant-numeric: tabular-nums; }
 .calendar-launch.pill {
   gap: 6px;
   min-height: 44px;
   padding-inline: 11px;
-  border: 1px solid #a8b9d052;
-  background: #222f51;
-  color: #f1f6ff;
-  box-shadow: none;
   font-size: 14px;
   white-space: nowrap;
 }
-.calendar-launch.pill:hover { background: #314165; }
 .calendar-launch svg { width: 16px; fill: none; stroke: currentColor; stroke-width: 1.45; stroke-linecap: round; }
 .daily-line {
-  width: fit-content;
-  max-width: 100%;
-  margin: 14px 0 0;
-  padding: 10px 15px;
-  border-radius: 15px;
-  color: #f5f7ff;
-  font-size: 17px;
+  max-width: 42em;
+  margin: 10px 0 0;
+  color: var(--os-muted);
+  font-size: 16px;
   line-height: 1.65;
   overflow-wrap: anywhere;
 }
-.daily-line :deep(.os-glass__rim) { border-color: #dbe5ff4d; }
 .journal-spread {
-  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 2.1fr) minmax(275px, 1fr);
   align-items: start;
   gap: clamp(20px, 3vw, 36px);
-  margin: -25px 24px 0;
 }
 .reading-sheet {
   min-width: 0;
@@ -538,11 +505,11 @@ const canWrite = computed(() => {
 .dialogue-turn h3 { margin-bottom: 4px; color: var(--journal-link); font-size: 15px; font-weight: 700; }
 .day-operations { padding: 0 clamp(23px, 4vw, 52px) 24px; }
 .day-operations p { margin-top: 7px; }
-.day-loading { position: relative; margin: -25px 24px 0; padding: 25px; }
+.day-loading { padding: 25px; }
 .day-loading .pill { margin-top: 10px; }
 .day-status { color: var(--journal-muted); }
 
-.day-notes { min-width: 0; padding-top: 45px; }
+.day-notes { min-width: 0; }
 .day-recap { padding: 23px 24px; }
 .day-notes h3 { font-size: 19px; letter-spacing: -.015em; }
 .day-recap p { margin-top: 10px; color: var(--os-muted); font-size: 15px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -666,26 +633,15 @@ const canWrite = computed(() => {
 .size-options button { flex: 1; }
 .size-options [aria-pressed="true"] { font-weight: 700; border-color: var(--os-blue); color: var(--os-blue); }
 
-@media (max-width: 925px) {
-  .day-stage { min-height: clamp(244px, 35.4vw, 290px); padding-block: 24px 44px; }
-  .day-stage-content { max-width: 46%; }
-  .day-stage h1 { font-size: clamp(34px, 5.4vw, 49px); }
-  .daily-line { font-size: 16px; }
-}
 @media (max-width: 860px) {
-  .journal-spread { grid-template-columns: minmax(0, 1fr); gap: 19px; margin-inline: 7px; }
-  .day-notes { padding-top: 0; }
+  .journal-spread { grid-template-columns: minmax(0, 1fr); gap: 19px; }
 }
 @media (max-width: 620px) {
-  .day-stage { display: block; min-height: 0; padding: 0; border-radius: 23px; }
-  .day-stage::before { display: none; }
-  .day-stage-content { max-width: none; padding: 15px 17px 12px; }
-  .day-stage h1 { font-size: clamp(27px, 6.5vw, 34px); }
-  .day-date { margin-top: 4px; }
+  .day-stage { margin-bottom: 16px; }
+  .day-stage-content { flex-direction: column; align-items: stretch; gap: 4px; }
+  .day-date { justify-content: space-between; }
   .day-date time { font-size: 13px; }
-  .daily-line { padding: 6px 9px; margin-top: 5px; font-size: 13px; line-height: 1.55; }
-  .day-art { position: static; display: block; width: 100%; height: clamp(168px, 52vw, 218px); object-fit: cover; object-position: right center; }
-  .journal-spread { margin: -11px 3px 0; }
+  .daily-line { margin-top: 6px; font-size: 14px; }
   .reading-sheet { border-radius: 18px; }
   .reading-tabs :deep(> div:first-child) { padding: 6px 7px; gap: 4px; }
   .reading-tabs :deep(.os-tabs__list) { gap: 1px; }
@@ -694,6 +650,6 @@ const canWrite = computed(() => {
   .reading-content { padding: 21px 17px 19px; }
   .journal-prose { font-size: calc(var(--journal-type-size) - 1px); }
   .day-recap { padding: 17px 18px; }
-  .day-loading { margin: -11px 3px 0; padding: 20px; }
+  .day-loading { padding: 20px; }
 }
 </style>

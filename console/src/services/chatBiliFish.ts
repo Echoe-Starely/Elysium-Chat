@@ -346,6 +346,12 @@ function validFeedback(feedback: unknown, records: FishRecord[]) {
 export function biliFishGateway(request: ReturnType<typeof createChatRequest>) {
   return (command: FishCommand) => request("/bilibili-fish", command, validResponse);
 }
+export async function readFishName(request: ReturnType<typeof createChatRequest>) {
+  const response = await request("/bilibili-fish", { op: "persona" },
+    (value: unknown): value is { status: "persona"; profile: { name: string } } =>
+      object(value) && value.status === "persona" && object(value.profile) && text(value.profile.name, 40));
+  return response.profile.name.trim();
+}
 export function biliDiaryGateway(request: ReturnType<typeof createChatRequest>) {
   return (uid: string, date?: string) => request("/bilibili-fish", { op: "diary", uid, ...(date ? { date } : {}) }, validDiary);
 }

@@ -12,18 +12,30 @@ import OsGlass from "./OsGlass.vue";
 import ChatBiliDrafts from "./ChatBiliDrafts.vue";
 import ChatBiliDay from "./ChatBiliDay.vue";
 import ChatBiliRelay from "./ChatBiliRelay.vue";
-import { createChatRequest, ChatRequestError } from "../services/chatGateway";
+import { createChatRequest, ChatRequestError, type AppPersona } from "../services/chatGateway";
 import { actionIssue, actionKinds, actionLabels, publicationLabels, biliFishGateway, diaryClockGateway, emptyActions, evidenceLink, fishMessages as messages, missingDrafts, validDiaryClock,
-  newFishRequestId, readingSteps, scheduleIssue, stamp, type FishActions, type FishCommand, type FishReady, type FishRecord,
+  newFishRequestId, readFishName, readingSteps, scheduleIssue, stamp, type FishActions, type FishCommand, type FishReady, type FishRecord,
   type FishSchedule, type FishSettings } from "../services/chatBiliFish";
 import { interfaceLocale, interfaceTimeZone } from "../services/interfacePreferences";
 
-const props = defineProps<{ view: "diary" | "settings"; csrfToken?: string | null; focusBvid?: string; companion?: string }>();
+const props = defineProps<{ view: "diary" | "settings"; csrfToken?: string | null; focusBvid?: string; persona?: Pick<AppPersona, "mode" | "name"> }>();
 const emit = defineEmits<{ account: []; models: [] }>();
 // Mount each view on first use and retain the journal location and form drafts when switching.
 const visited = reactive({ diary: false, settings: false });
 watch(() => props.view, view => { visited[view] = true; }, { immediate: true });
 const transport = createChatRequest({ csrfTokenProvider: () => props.csrfToken ?? null });
+const companion = computed(() => props.persona?.mode === "shared" ? props.persona.name.trim() : undefined);
+const fishName = ref("");
+const partnerName = computed(() => companion.value || fishName.value || "伙伴");
+const separate = computed(() => props.persona && props.persona.mode !== "shared");
+watch([() => props.csrfToken, separate], async ([token, useFishPersona], _, onCleanup) => {
+  fishName.value = "";
+  if (!token || !useFishPersona) return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  const name = await readFishName(transport).catch(() => "");
+  if (active) fishName.value = name;
+}, { immediate: true });
 const call = biliFishGateway(transport);
 const diaryClock = diaryClockGateway(transport);
 const savedDiaryTime = ref("");
@@ -349,7 +361,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
 
 <template>
   <div v-if="visited.diary" v-show="props.view === 'diary'" class="fish-diary">
-    <ChatBiliDay :key="current?.uid" :account="current" :companion="companion" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
+    <ChatBiliDay :key="current?.uid" :account="current" :companion="companion" :partner-name="partnerName" :active="props.view === 'diary'" :bili-idle="idle" :bili-error="failure" :diary-time="savedDiaryTime"
       :csrf-token="props.csrfToken" :disabled="taskPending" :retry-date="retryDiary" :notice="diaryNotice" @login="emit('account')"
       @write="writeDiary" @settled="settleDiary" @refresh-account="refresh" />
   </div>
@@ -462,7 +474,7 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
           <legend>公开发表</legend>
           <label><input type="checkbox" v-model="actions.publishDanmaku"> 主动发弹幕</label>
           <label><input type="checkbox" v-model="actions.publishComment"> 主动发评论</label>
-          <p>开启后，{{ companion || "大肥鱼" }}会用当前 B 站账号，自行决定哪些片段值得发弹幕、哪些视频值得留言。</p>
+          <p>开启后，{{ partnerName }}会用当前 B 站账号，自行决定哪些片段值得发弹幕、哪些视频值得留言。</p>
         </fieldset>
         <fieldset class="fish-interests" :disabled="sending">
           <legend>本地草稿</legend>

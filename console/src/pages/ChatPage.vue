@@ -54,7 +54,6 @@ const personaSection = ref("qq");
 const modeOf = (profile?: AppPersona) => profile?.mode ?? "separate";
 const shared = computed(() => modeOf(persona.value) === "shared");
 const modeEdited = computed(() => modeOf(persona.value) !== modeOf(state.value?.persona));
-const companion = computed(() => modeOf(state.value?.persona) === "shared" ? state.value?.persona.name.trim() : undefined);
 // Only adapt the two unmodified factory sentences that refer to the second character.
 const separateSummary = "你在 QQ 上和朋友聊生活，也爱听养鱼伙伴讲逛到的新鲜事。";
 const factoryText = {
@@ -220,7 +219,7 @@ const lastActivity = computed(() => {
           <eu-segmented class="page-tabs chat-subnav fish-subnav" aria-label="养鱼分类" :value="active" @eu-change="active = $event.detail.value">
             <button v-for="section in chatFishTabs" :key="section.value" type="button" :value="section.value">{{ section.label }}</button>
           </eu-segmented>
-          <ChatBiliFish v-if="props.visible" :key="props.csrfToken ?? ''" :csrf-token="props.csrfToken" :companion="companion"
+          <ChatBiliFish v-if="props.visible" :key="props.csrfToken ?? ''" :csrf-token="props.csrfToken" :persona="state?.persona"
             :view="active === 'fish-settings' ? 'settings' : 'diary'" :focus-bvid="fishFocus" @account="active = 'account'" @models="active = 'models'" />
         </template>
         <template v-else-if="active === 'persona' && personaSection === 'fish'"><!-- The independent editor above retains unsaved changes when switching personas. --></template>
@@ -316,7 +315,7 @@ const lastActivity = computed(() => {
         </OsGlass>
 
         <template v-else-if="active === 'rules' && rules">
-          <ChatBehaviorSettings v-model="rules" :form-id="rulesFormId" :shared="!!companion"
+          <ChatBehaviorSettings v-model="rules" :form-id="rulesFormId" :shared="modeOf(state?.persona) === 'shared'"
             :browser-socket-present="state.browserSocketPresent"
             :triggers="triggers" :busy="busy" :official-text-model="officialTextModel" :contacts="conversations" :account="state.qq.accountId"
             @edit="clearSaveFeedback" @invalid="reportInvalidField" @save="saveRules">
