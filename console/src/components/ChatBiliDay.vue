@@ -17,6 +17,7 @@ const tabs = computed(() => [
   { value: "conversation", label: author.value ? "今日分享" : "朋友对话" },
 ]);
 const sizes = [{ value: 16, label: "小" }, { value: 18, label: "标准" }, { value: 21, label: "大" }];
+const diaryGlass = { opacity: 66, blur: 17 };
 const id = useId();
 const chapter = ref("reader");
 const articleSize = ref(18);
@@ -237,7 +238,7 @@ const canWrite = computed(() => {
     </header>
 
     <div v-if="entry" class="journal-spread">
-      <article class="reading-sheet" :aria-label="author ? '当天日记与分享' : '当天日记与朋友对话'">
+      <OsGlass as="article" class="reading-sheet" v-bind="diaryGlass" :aria-label="author ? '当天日记与分享' : '当天日记与朋友对话'">
         <OsTabs v-model="chapter" :place-on-first-layout="!author" :items="tabs" label="当天分册" class="reading-tabs">
           <template #rail-end>
             <button type="button" class="pill type-trigger" aria-haspopup="dialog" aria-label="调整正文字号" @click="appearance?.showModal()">字号</button>
@@ -295,10 +296,10 @@ const canWrite = computed(() => {
             @click="emit('write', entry.date)">{{ retryDate === entry.date ? "重试日记请求" : "补写这一天的日记" }}</button>
           <p v-if="notice" role="status">{{ notice }}</p>
         </footer>
-      </article>
+      </OsGlass>
 
       <aside class="day-notes" aria-label="当天小结与阅读来源">
-        <OsGlass class="day-recap" :opacity="66" :blur="17">
+        <OsGlass class="day-recap" v-bind="diaryGlass">
           <h3>当天小结</h3>
           <p v-if="diaryWait">小结会随日记一起更新。</p>
           <template v-else-if="entry?.summary">
@@ -321,7 +322,7 @@ const canWrite = computed(() => {
         </p>
       </aside>
     </div>
-    <div v-else class="reading-sheet day-loading">
+    <OsGlass v-else as="div" class="reading-sheet day-loading" v-bind="diaryGlass">
       <template v-if="problem">
         <p role="alert">{{ problem }}</p>
         <ActionButton glass class="self-start" :action="() => read()">重新读取日记</ActionButton>
@@ -331,7 +332,7 @@ const canWrite = computed(() => {
         <ActionButton glass class="self-start" :action="() => emit('login')">前往账号登录</ActionButton>
       </template>
       <p v-else role="status">正在读取这一天的日记…</p>
-    </div>
+    </OsGlass>
 
     <nav class="journal-platforms" aria-label="阅读平台">
       <OsGlass class="journal-platform"
@@ -391,24 +392,20 @@ const canWrite = computed(() => {
 
 <style scoped>
 .fish-day {
-  --journal-paper: #fbfbfe;
   --journal-rail: #edf0f7;
   --journal-ink: #222a41;
   --journal-muted: #4b556e;
   --journal-link: #31569d;
   --journal-divider: #d6dceb;
-  --journal-shadow: #28325225;
   position: relative;
   min-width: 0;
 }
 :global(.console[data-eu-resolved-theme="dark"] .fish-day) {
-  --journal-paper: #242836;
   --journal-rail: #303547;
   --journal-ink: #f4f6ff;
   --journal-muted: #c4cce0;
   --journal-link: #adc5ff;
   --journal-divider: #47516b;
-  --journal-shadow: #0507115e;
 }
 .day-stage { margin-bottom: 22px; }
 .day-stage-content {
@@ -451,28 +448,19 @@ const canWrite = computed(() => {
   align-items: start;
   gap: clamp(20px, 3vw, 36px);
 }
-.reading-sheet {
-  min-width: 0;
-  overflow: clip;
-  border-radius: 23px;
-  background: var(--journal-paper);
-  color: var(--journal-ink);
-  box-shadow: 0 13px 32px -17px var(--journal-shadow);
-}
+.reading-sheet { --reading-inset: clamp(24px, 3.25vw, 40px); }
 .reading-tabs :deep(> div:first-child) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 10px clamp(12px, 2.25vw, 28px);
-  background: var(--journal-rail);
+  padding: 16px clamp(12px, 2.25vw, 28px) 0;
 }
 .reading-tabs :deep(.os-tabs__list) { flex-wrap: wrap; gap: 3px; }
 .reading-tabs :deep(.os-tabs__list button) { min-width: 0; padding-inline: 13px; font-size: 14px; white-space: nowrap; }
 .reading-tabs :deep(.os-tabs__list button:focus-visible) { outline-offset: -2px; }
-.reading-tabs :deep(.os-tabs__list [aria-selected="true"]) { color: var(--journal-ink); }
 .type-trigger { min-height: 44px; white-space: nowrap; }
-.reading-content { padding: 31px clamp(23px, 4vw, 52px) 30px; }
+.reading-content { padding: 20px var(--reading-inset) 24px; }
 .journal-prose {
   max-width: 38em;
   font-size: var(--journal-type-size);
@@ -487,14 +475,14 @@ const canWrite = computed(() => {
 .impression-list > li + li {
   margin-block-start: 22px;
   padding-block-start: 20px;
-  border-block-start: 1px solid var(--journal-divider);
+  border-block-start: 1px solid var(--os-divider);
 }
 .impression-list h3 { margin: 0 0 6px; font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
 .impression-list h3 a { color: var(--journal-link); text-underline-offset: .18em; }
-.impression-note { color: var(--journal-muted); font-size: 14px; }
+.impression-note { color: var(--os-muted); font-size: 14px; }
 .impression-activity { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 9px 0 0; font-size: 13px; }
 .impression-activity div { display: flex; gap: 6px; }
-.impression-activity dt { color: var(--journal-muted); }
+.impression-activity dt { color: var(--os-muted); }
 .impression-activity dd { margin: 0; }
 .reading-content ::selection { background: var(--journal-divider); color: var(--journal-ink); }
 .fish-day .text-action {
@@ -510,11 +498,11 @@ const canWrite = computed(() => {
 .reading-content > .text-action { margin-top: 12px; }
 .dialogue-turn + .dialogue-turn { margin-top: 23px; }
 .dialogue-turn h3 { margin-bottom: 4px; color: var(--journal-link); font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
-.day-operations { padding: 0 clamp(23px, 4vw, 52px) 24px; }
+.day-operations { padding: 0 var(--reading-inset) 24px; }
 .day-operations p { margin-top: 7px; }
 .day-loading { padding: 25px; }
 .day-loading .pill { margin-top: 10px; }
-.day-status { color: var(--journal-muted); }
+.day-status { color: var(--os-muted); }
 
 .day-notes { min-width: 0; }
 .day-recap { padding: 23px 24px; }
@@ -649,14 +637,18 @@ const canWrite = computed(() => {
   .day-date { justify-content: space-between; }
   .day-date time { font-size: 13px; }
   .daily-line { margin-top: 6px; font-size: 14px; }
-  .reading-sheet { border-radius: 18px; }
-  .reading-tabs :deep(> div:first-child) { padding: 6px 7px; gap: 4px; }
+  .reading-sheet { --reading-inset: 18px; }
+  .reading-tabs :deep(> div:first-child) { padding: 12px 8px 0 12px; gap: 4px; }
   .reading-tabs :deep(.os-tabs__list) { gap: 1px; }
   .reading-tabs :deep(.os-tabs__list button) { padding-inline: 4px; font-size: 13px; }
   .type-trigger { padding-inline: 8px; font-size: 13px; }
-  .reading-content { padding: 21px 17px 19px; }
+  .reading-content { padding-block: 16px 20px; }
+  .day-operations { padding-bottom: 20px; }
   .journal-prose { font-size: calc(var(--journal-type-size) - 1px); }
   .day-recap { padding: 17px 18px; }
   .day-loading { padding: 20px; }
+}
+@media (max-width: 359px) {
+  .reading-tabs :deep(.os-tabs__list) { display: grid; grid-template-columns: repeat(2, 1fr); flex: 1; }
 }
 </style>
