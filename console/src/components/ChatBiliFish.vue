@@ -8,6 +8,7 @@ let pendingDiary: { session: string; uid: string; date: string; id: string } | u
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import ActionButton from "./ActionButton.vue";
+import OsCheckbox from "./OsCheckbox.vue";
 import OsGlass from "./OsGlass.vue";
 import ChatBiliDrafts from "./ChatBiliDrafts.vue";
 import ChatBiliDay from "./ChatBiliDay.vue";
@@ -401,13 +402,19 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
         <template v-if="preferences">
           <p v-if="current">当前 B 站 UID {{ current.uid }}</p>
           <fieldset :disabled="locked" class="fish-interests"><legend>感兴趣的主题</legend>
-            <label v-for="topic in presets" :key="topic"><input v-model="selected" type="checkbox" :value="topic"> {{ topic }}</label>
+            <label v-for="topic in presets" :key="topic">
+              <OsCheckbox><input v-model="selected" type="checkbox" :value="topic"></OsCheckbox>
+              {{ topic }}
+            </label>
           </fieldset>
           <div class="fish-reading-words">
             <label class="field">自定义兴趣（每行一项）<textarea v-model="custom" rows="3" :disabled="locked"></textarea></label>
             <label class="field">排除词（每行一项）<textarea v-model="excluded" rows="3" :disabled="locked"></textarea></label>
           </div>
-          <label><input v-model="thoughts" type="checkbox" :disabled="locked"> 保存私人日记和观看感想</label>
+          <label>
+            <OsCheckbox><input v-model="thoughts" type="checkbox" :disabled="locked"></OsCheckbox>
+            保存私人日记和观看感想
+          </label>
           <p v-if="validation" role="alert">{{ validation }}</p>
           <p v-else-if="edited" role="status">有未保存的修改</p>
           <p v-else-if="notice" role="status">{{ notice }}</p>
@@ -437,7 +444,10 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
         <ActionButton v-if="diaryClockProblem" glass class="self-start" :action="() => updateDiaryClock()">重新读取写日记时间</ActionButton>
       </div>
       <div class="fish-platform-schedule">
-        <label v-if="current?.schedule"><input v-model="schedule.enabled" type="checkbox" :disabled="sending"> 启用 B 站定时阅读</label>
+        <label v-if="current?.schedule">
+          <OsCheckbox><input v-model="schedule.enabled" type="checkbox" :disabled="sending"></OsCheckbox>
+          启用 B 站定时阅读
+        </label>
       </div>
       <template v-if="preferences?.schedule && preferences.quota">
         <small>时段按北京时间，可跨午夜，结束时间可以填写 24:00。</small>
@@ -473,14 +483,23 @@ onBeforeUnmount(() => { revision++; diaryClockRevision++; clearTimeout(timer); d
         <fieldset v-if="current.actions.publishDanmaku !== undefined && current.actions.publishComment !== undefined"
           class="fish-interests" :disabled="sending">
           <legend>公开发表</legend>
-          <label><input type="checkbox" v-model="actions.publishDanmaku"> 主动发弹幕</label>
-          <label><input type="checkbox" v-model="actions.publishComment"> 主动发评论</label>
+          <label>
+            <OsCheckbox><input type="checkbox" v-model="actions.publishDanmaku"></OsCheckbox>
+            主动发弹幕
+          </label>
+          <label>
+            <OsCheckbox><input type="checkbox" v-model="actions.publishComment"></OsCheckbox>
+            主动发评论
+          </label>
           <p>开启后，{{ partnerName }}会用当前 B 站账号，自行决定哪些片段值得发弹幕、哪些视频值得留言。</p>
         </fieldset>
         <fieldset class="fish-interests" :disabled="sending">
           <legend>本地草稿</legend>
           <small>草稿格式有误时，最多再请求模型一次。补写不占阅读轮数，也不会发布。</small>
-          <label v-for="kind in actionKinds" :key="kind"><input type="checkbox" v-model="actions[kind]"> {{ actionLabels[kind] }}</label>
+          <label v-for="kind in actionKinds" :key="kind">
+            <OsCheckbox><input type="checkbox" v-model="actions[kind]"></OsCheckbox>
+            {{ actionLabels[kind] }}
+          </label>
         </fieldset>
         <fieldset class="fish-window" :disabled="sending">
           <legend>B 站主号</legend>

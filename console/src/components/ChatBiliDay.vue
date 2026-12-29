@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import ActionButton from "./ActionButton.vue";
+import OsDialog from "./OsDialog.vue";
 import OsGlass from "./OsGlass.vue";
 import OsTabs from "./OsTabs.vue";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
@@ -21,9 +22,9 @@ const diaryGlass = { opacity: 66, blur: 17 };
 const id = useId();
 const chapter = ref("reader");
 const articleSize = ref(18);
-const calendar = ref<HTMLDialogElement>();
-const appearance = ref<HTMLDialogElement>();
-const references = ref<HTMLDialogElement>();
+const calendar = ref<InstanceType<typeof OsDialog>>();
+const appearance = ref<InstanceType<typeof OsDialog>>();
+const references = ref<InstanceType<typeof OsDialog>>();
 const referencePart = ref<DiaryPart | null>(null);
 const selectedDate = ref("");
 const serverDate = ref("");
@@ -358,7 +359,7 @@ const canWrite = computed(() => {
       </OsGlass>
     </nav>
 
-    <dialog :id="id + '-calendar'" ref="calendar" class="journal-dialog" :aria-labelledby="id + '-calendar-title'">
+    <OsDialog width="410px" :id="id + '-calendar'" ref="calendar" class="journal-dialog" :aria-labelledby="id + '-calendar-title'">
       <header><h3 :id="id + '-calendar-title'">日记日历</h3><button type="button" class="pill" @click="calendar?.close()">关闭</button></header>
       <div class="month-controls">
         <button type="button" class="pill" :disabled="month <= '1970-01'" @click="moveMonth(-1)">上个月</button>
@@ -374,19 +375,19 @@ const canWrite = computed(() => {
         </template>
       </div>
       <footer class="calendar-help"><span class="calendar-legend">有阅读记录</span><button class="pill" type="button" @click="choose(today)">回到今天</button></footer>
-    </dialog>
-    <dialog ref="appearance" class="journal-dialog" :aria-labelledby="id + '-type'">
+    </OsDialog>
+    <OsDialog width="410px" ref="appearance" class="journal-dialog" :aria-labelledby="id + '-type'">
       <header><h3 :id="id + '-type'">正文字号</h3><button type="button" class="pill" @click="appearance?.close()">关闭</button></header>
       <div class="size-options">
         <button v-for="size in sizes" :key="size.value" type="button" class="pill" :aria-pressed="articleSize === size.value" @click="articleSize = size.value">{{ size.label }}</button>
       </div>
-    </dialog>
-    <dialog ref="references" class="journal-dialog" :aria-labelledby="id + '-sources'" @close="referencePart = null">
+    </OsDialog>
+    <OsDialog width="410px" ref="references" class="journal-dialog" :aria-labelledby="id + '-sources'" @close="referencePart = null">
       <header><h3 :id="id + '-sources'">本篇来源</h3><button type="button" class="pill" @click="references?.close()">关闭</button></header>
       <ul class="reference-items">
         <li v-for="source in referenceSources" :key="source.bvid"><a :href="source.url" target="_blank" rel="noreferrer">{{ source.title }}</a></li>
       </ul>
-    </dialog>
+    </OsDialog>
   </section>
 </template>
 
@@ -590,17 +591,6 @@ const canWrite = computed(() => {
   .journal-platform-sources a:hover { color: var(--journal-link); text-decoration: underline; text-underline-offset: .18em; }
 }
 
-.journal-dialog {
-  width: min(410px, calc(100% - 24px));
-  max-height: calc(100dvh - 30px);
-  padding: 22px;
-  border: 0;
-  border-radius: 24px;
-  background: var(--os-solid);
-  color: var(--os-text);
-  box-shadow: 0 20px 62px #050b1a52;
-}
-.journal-dialog::backdrop { background: #141b315e; backdrop-filter: blur(6px); }
 .journal-dialog header, .month-controls, .size-options, .calendar-help { display: flex; align-items: center; gap: 8px; }
 .journal-dialog header, .month-controls, .calendar-help { justify-content: space-between; }
 .journal-dialog .pill { min-height: 44px; padding-inline: 11px; white-space: nowrap; }

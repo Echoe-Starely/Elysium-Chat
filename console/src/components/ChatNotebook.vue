@@ -4,6 +4,7 @@ import type { ChatKind } from "@elysium/os-contracts";
 import { createChatRequest } from "../services/chatGateway";
 import { interfaceLocale, interfaceTimeZone } from "../services/interfacePreferences";
 import ActionButton from "./ActionButton.vue";
+import OsDialog from "./OsDialog.vue";
 
 interface Memory {
   seq: string; version: string; id: string; at: number; direction: "incoming" | "outgoing";
@@ -19,7 +20,7 @@ type Change = "correct" | "revert" | "pin" | "unpin" | "forget";
 const props = defineProps<{ account: string; target: string; kind: ChatKind; mode: "trace" | "memory";
   name?: string; csrfToken?: string | null }>();
 const titleId = useId();
-const dialog = ref<HTMLDialogElement>();
+const dialog = ref<InstanceType<typeof OsDialog>>();
 const editor = ref<HTMLTextAreaElement>();
 const listing = ref<HTMLElement>();
 const memory = computed(() => props.mode === "memory");
@@ -141,7 +142,7 @@ function cancelEdit() {
 
 <template>
   <ActionButton glass class="self-start" aria-haspopup="dialog" :action="open">{{ memory ? "管理长期记忆" : "回复记录" }}</ActionButton>
-  <dialog ref="dialog" class="notebook" :aria-labelledby="titleId" @input.stop @change.stop @close="reset">
+  <OsDialog width="42rem" stack ref="dialog" class="notebook" :aria-labelledby="titleId" @input.stop @change.stop @close="reset">
     <header>
       <div>
         <h2 :id="titleId">{{ memory ? "主号长期记忆" : "自动回复记录" }}</h2>
@@ -220,19 +221,12 @@ function cancelEdit() {
       <span>第 {{ cursors.length }} 页</span>
       <ActionButton :disabled="busy || !next" :action="() => load(undefined, undefined, [...cursors, next])">下一页</ActionButton>
     </footer>
-  </dialog>
+  </OsDialog>
 </template>
 
 <style scoped>
-.notebook {
-  color: var(--os-text); background: var(--os-canvas); border: 1px solid var(--os-divider); border-radius: 16px;
-  margin: auto; inline-size: min(42rem, calc(100% - 24px)); max-block-size: calc(100dvh - 32px);
-  padding: clamp(12px, 3vw, 24px); overflow-wrap: anywhere; text-align: start;
-}
-.notebook[open] { display: flex; flex-direction: column; gap: 12px; }
-.notebook::backdrop { background: rgb(12 15 26 / 52%); }
-.notebook :is(header, footer, .summary, .tools) { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.notebook :is(header,.summary) { justify-content: space-between; }
+.notebook header, .notebook footer, .notebook .summary, .notebook .tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.notebook header, .notebook .summary { justify-content: space-between; }
 .notebook header > div, .notebook .summary small { flex: 1; min-width: 0; }
 .notebook .tools { align-items: end; }
 .notebook .tools label { flex: 1 1 14rem; min-width: 0; }
@@ -240,13 +234,9 @@ function cancelEdit() {
 .notebook section { overflow-y: auto; overscroll-behavior: contain; min-height: 5rem; padding: 4px; }
 .notebook article { padding-block: 14px; border-top: 1px solid var(--os-divider); }
 .notebook p { line-height: 1.7; white-space: pre-wrap; margin-block: 4px; }
-.notebook :is(footer,details) { margin-block-start: 8px; }
+.notebook footer, .notebook details { margin-block-start: 8px; }
 .notebook small { font-variant-numeric: tabular-nums; }
 .notebook summary { cursor: pointer; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .notebook .timings { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-block: 4px; }
-.notebook :is([role="alert"],.danger) { color: var(--bad, var(--os-text)); }
-@media (max-height: 520px) {
-  .notebook[open] { display: block; }
-  .notebook > * + * { margin-block-start: 12px; }
-}
+.notebook [role="alert"], .notebook .danger { color: var(--bad, var(--os-text)); }
 </style>

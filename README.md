@@ -111,7 +111,7 @@ Chat 窗口左上角的标志随应用包提供，自动适配浅色和深色主
 
 ### 构建界面
 
-在相邻目录检出 [Elysium OS r1294](https://github.com/Echoe-Starely/Elysium-OS/tree/r1294) 作为构建工具和公共组件来源。在应用仓库根目录执行以下命令。
+在相邻目录准备 [Elysium OS](https://github.com/Echoe-Starely/Elysium-OS) 源码作为构建工具和公共组件来源。当前构建使用 `@elysium/ui@3.0.0-preview.11`，需要 SDK 的 `apps/console/src/components/` 中包含 `OsCheckbox.vue` 和 `OsDialog.vue`。独立应用随包携带玻璃复选框与弹窗样式。宿主未提供 `bindCheckbox` 时，复选框仍可通过原生输入的选中状态显示勾号。在应用仓库根目录执行以下命令。
 
 ~~~sh
 (cd ../Elysium-OS && npm ci)

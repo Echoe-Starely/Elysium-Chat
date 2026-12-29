@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import OsCheckbox from "./OsCheckbox.vue";
 import { ChatRequestError, createChatRequest } from "../services/chatGateway";
 import { biliRelayGateway, type FishRelay } from "../services/chatBiliFish";
 
@@ -67,7 +68,10 @@ onBeforeUnmount(() => { revision++; clearTimeout(timer); document.removeEventLis
       <p v-if="relay.text" class="relay-text">{{ relay.text }}</p>
       <button v-if="relay.phase === 'available' || (relay.phase === 'failed' && !relay.text)" class="pill self-start"
         type="button" :disabled="busy" @click="load('preview')">预览私信</button>
-      <label><input type="checkbox" v-model="enabled" :disabled="busy || (!relay.canEnable && !relay.enabled)"> 允许分享给 QQ 主号</label>
+      <label>
+        <OsCheckbox><input type="checkbox" v-model="enabled" :disabled="busy || (!relay.canEnable && !relay.enabled)"></OsCheckbox>
+        允许分享给 QQ 主号
+      </label>
       <small>北京时间 21:00 后只分享当天的内容，每天最多一次。预览不读取私聊。开启 QQ 会话记忆后，伙伴会结合主号私聊决定是否发送和怎么说。</small>
       <p v-if="!relay.canEnable && !relay.enabled">请先在 QQ 设置绑定已授权的主号。</p>
       <button v-if="enabled !== relay.enabled" class="pill self-start" type="button" :disabled="busy || (enabled && !relay.canEnable)"

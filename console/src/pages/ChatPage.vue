@@ -4,6 +4,7 @@ import { computed, nextTick, ref, toRef, useId, watch } from "vue";
 import type { ChatContact, ChatModel } from "@elysium/os-contracts";
 import PageHeading from "../components/PageHeading.vue";
 import ApplicationFrame from "../components/ApplicationFrame.vue";
+import OsCheckbox from "../components/OsCheckbox.vue";
 import OsGlass from "../components/OsGlass.vue";
 import ActionButton from "../components/ActionButton.vue";
 import ChatAttachmentPicker from "../components/ChatAttachmentPicker.vue";
@@ -367,13 +368,15 @@ const lastActivity = computed(() => {
                 <div v-if="directoryGroups.length" class="chat-directory">
                   <section v-for="group in directoryGroups" :key="group.kind" :aria-label="group.label">
                     <h3>{{ group.label }} <small>{{ group.total }}</small></h3>
-                    <div v-for="item in group.items" :key="contactKey(item)" class="service-line">
-                      <div class="chat-contact-name">
+                    <label v-for="item in group.items" :key="contactKey(item)" class="service-line">
+                      <span class="chat-contact-name">
                         <strong>{{ item.name || item.id }}</strong><small v-if="item.name && item.name !== item.id">{{ item.id }}</small>
-                      </div>
-                      <ActionButton glass role="checkbox" :aria-label="contactLabel(item)" :aria-checked="grants.includes(contactKey(item))"
-                        :disabled="!online || busy" :action="() => changeGrant(contactKey(item))">{{ grants.includes(contactKey(item)) ? "已选" : "未选" }}</ActionButton>
-                    </div>
+                      </span>
+                      <OsCheckbox>
+                        <input type="checkbox" :aria-label="contactLabel(item)" :checked="grants.includes(contactKey(item))"
+                          :disabled="!online || busy" @change="changeGrant(contactKey(item))">
+                      </OsCheckbox>
+                    </label>
                     <ActionButton v-if="group.items.length < group.total" glass
                       :action="() => { directoryLimits[group.kind] += 60 }">显示更多{{ group.label }}（剩余 {{ group.total - group.items.length }}）</ActionButton>
                   </section>
